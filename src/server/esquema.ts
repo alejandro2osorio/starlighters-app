@@ -1,0 +1,97 @@
+/** Las 13 tablas de la sección 4 de la especificación. */
+export const TABLAS = [
+  "canales", "nichos", "agentes", "conectores", "permisos", "videos", "tareas",
+  "mensajes", "chats", "salidas", "aprobaciones", "gastos", "ajustes",
+] as const;
+
+const ahora = "TEXT NOT NULL DEFAULT (datetime('now'))";
+
+export const ESQUEMA = `
+CREATE TABLE IF NOT EXISTS canales (
+  id INTEGER PRIMARY KEY, nombre TEXT NOT NULL, handle TEXT, nicho TEXT,
+  idioma TEXT NOT NULL DEFAULT 'es', tono TEXT, voz_fija TEXT, estilo_visual TEXT,
+  reglas_legales TEXT, estado_youtube TEXT NOT NULL DEFAULT 'desconectado',
+  creado ${ahora}
+);
+CREATE TABLE IF NOT EXISTS nichos (
+  id INTEGER PRIMARY KEY, texto TEXT NOT NULL,
+  origen TEXT NOT NULL CHECK (origen IN ('dueño','andres')),
+  ficha_evaluacion TEXT,
+  estado TEXT NOT NULL DEFAULT 'propuesto'
+    CHECK (estado IN ('propuesto','evaluado','abierto','guardado','descartado')),
+  creado ${ahora}
+);
+CREATE TABLE IF NOT EXISTS agentes (
+  id INTEGER PRIMARY KEY, nombre TEXT NOT NULL UNIQUE, cargo TEXT NOT NULL,
+  instrucciones TEXT, modelo TEXT, tope_gasto REAL,
+  estado TEXT NOT NULL DEFAULT 'libre'
+    CHECK (estado IN ('libre','trabajando','esperando','sin_herramienta')),
+  activo INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS conectores (
+  id INTEGER PRIMARY KEY, nombre TEXT NOT NULL,
+  tipo TEXT NOT NULL CHECK (tipo IN ('video','voz','imagen','busqueda','publicacion')),
+  estado TEXT NOT NULL DEFAULT 'desconectado',
+  uso_comercial TEXT NOT NULL DEFAULT 'por_verificar'
+    CHECK (uso_comercial IN ('si','no','por_verificar')),
+  referencia_clave TEXT, costo_mes REAL NOT NULL DEFAULT 0,
+  respaldo_id INTEGER REFERENCES conectores(id)
+);
+CREATE TABLE IF NOT EXISTS permisos (
+  id INTEGER PRIMARY KEY,
+  agente_id INTEGER NOT NULL REFERENCES agentes(id) ON DELETE CASCADE,
+  conector_id INTEGER NOT NULL REFERENCES conectores(id) ON DELETE CASCADE,
+  tope REAL, exige_aprobacion INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (agente_id, conector_id)
+);
+CREATE TABLE IF NOT EXISTS videos (
+  id INTEGER PRIMARY KEY, canal_id INTEGER NOT NULL REFERENCES canales(id),
+  tema TEXT NOT NULL, etapa_actual TEXT NOT NULL DEFAULT 'plan',
+  costo_acumulado REAL NOT NULL DEFAULT 0, estado TEXT NOT NULL DEFAULT 'en_curso',
+  creado ${ahora}
+);
+CREATE TABLE IF NOT EXISTS tareas (
+  id INTEGER PRIMARY KEY, video_id INTEGER REFERENCES videos(id),
+  agente_id INTEGER REFERENCES agentes(id), etapa TEXT NOT NULL,
+  estado TEXT NOT NULL DEFAULT 'pendiente'
+    CHECK (estado IN ('pendiente','en_curso','esperando_aprobacion','bloqueada','hecha')),
+  intentos INTEGER NOT NULL DEFAULT 0, costo REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS mensajes (
+  id INTEGER PRIMARY KEY, de TEXT NOT NULL, para TEXT NOT NULL,
+  tipo TEXT NOT NULL CHECK (tipo IN ('orden','resultado','pregunta','observacion')),
+  tarea_id INTEGER REFERENCES tareas(id), contenido TEXT NOT NULL, fecha ${ahora}
+);
+CREATE TABLE IF NOT EXISTS chats (
+  id INTEGER PRIMARY KEY, agente_id INTEGER NOT NULL REFERENCES agentes(id),
+  rol TEXT NOT NULL CHECK (rol IN ('dueño','agente')),
+  tipo TEXT NOT NULL CHECK (tipo IN ('pregunta','orden')),
+  contenido TEXT NOT NULL, costo REAL NOT NULL DEFAULT 0, fecha ${ahora}
+);
+CREATE TABLE IF NOT EXISTS salidas (
+  id INTEGER PRIMARY KEY, video_id INTEGER REFERENCES videos(id),
+  tipo TEXT NOT NULL CHECK (tipo IN ('texto','imagen','audio','video','informe')),
+  titulo TEXT NOT NULL, contenido TEXT, ruta_medio TEXT, version INTEGER NOT NULL DEFAULT 1,
+  estado TEXT NOT NULL DEFAULT 'borrador'
+    CHECK (estado IN ('borrador','aprobada','descartada','descargada')),
+  creado ${ahora}
+);
+CREATE TABLE IF NOT EXISTS aprobaciones (
+  id INTEGER PRIMARY KEY, punto TEXT, salida_id INTEGER REFERENCES salidas(id),
+  decision TEXT NOT NULL CHECK (decision IN ('aprobada','devuelta')),
+  nota TEXT, fecha ${ahora}
+);
+CREATE TABLE IF NOT EXISTS gastos (
+  id INTEGER PRIMARY KEY, conector_id INTEGER REFERENCES conectores(id),
+  agente_id INTEGER REFERENCES agentes(id), video_id INTEGER REFERENCES videos(id),
+  estimado REAL NOT NULL DEFAULT 0, real REAL, fecha ${ahora}
+);
+CREATE TABLE IF NOT EXISTS ajustes (
+  clave TEXT PRIMARY KEY, valor TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tareas_video ON tareas(video_id);
+CREATE INDEX IF NOT EXISTS idx_mensajes_tarea ON mensajes(tarea_id);
+CREATE INDEX IF NOT EXISTS idx_chats_agente ON chats(agente_id);
+CREATE INDEX IF NOT EXISTS idx_gastos_video ON gastos(video_id);
+CREATE INDEX IF NOT EXISTS idx_salidas_video ON salidas(video_id);
+`;
