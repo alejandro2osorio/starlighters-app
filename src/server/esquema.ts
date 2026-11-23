@@ -26,7 +26,11 @@ CREATE TABLE IF NOT EXISTS agentes (
   instrucciones TEXT, modelo TEXT, tope_gasto REAL,
   estado TEXT NOT NULL DEFAULT 'libre'
     CHECK (estado IN ('libre','trabajando','esperando','sin_herramienta')),
-  activo INTEGER NOT NULL DEFAULT 1
+  activo INTEGER NOT NULL DEFAULT 1,
+  recibe TEXT, entrega TEXT, habla_con TEXT, herramientas TEXT,
+  pide_aprobacion TEXT, si_falla TEXT,
+  limite_salida INTEGER NOT NULL DEFAULT 1500,
+  ficha_completa TEXT, origen TEXT
 );
 CREATE TABLE IF NOT EXISTS conectores (
   id INTEGER PRIMARY KEY, nombre TEXT NOT NULL,
@@ -84,7 +88,8 @@ CREATE TABLE IF NOT EXISTS aprobaciones (
 CREATE TABLE IF NOT EXISTS gastos (
   id INTEGER PRIMARY KEY, conector_id INTEGER REFERENCES conectores(id),
   agente_id INTEGER REFERENCES agentes(id), video_id INTEGER REFERENCES videos(id),
-  estimado REAL NOT NULL DEFAULT 0, real REAL, fecha ${ahora}
+  estimado REAL NOT NULL DEFAULT 0, real REAL, fecha ${ahora},
+  chat_id INTEGER REFERENCES chats(id), concepto TEXT
 );
 CREATE TABLE IF NOT EXISTS ajustes (
   clave TEXT PRIMARY KEY, valor TEXT NOT NULL
@@ -95,3 +100,18 @@ CREATE INDEX IF NOT EXISTS idx_chats_agente ON chats(agente_id);
 CREATE INDEX IF NOT EXISTS idx_gastos_video ON gastos(video_id);
 CREATE INDEX IF NOT EXISTS idx_salidas_video ON salidas(video_id);
 `;
+
+/** Columnas añadidas en la fase 1B, para bases de datos creadas en la 1A. */
+export const COLUMNAS_1B: [tabla: string, columna: string, definicion: string][] = [
+  ["agentes", "recibe", "TEXT"],
+  ["agentes", "entrega", "TEXT"],
+  ["agentes", "habla_con", "TEXT"],
+  ["agentes", "herramientas", "TEXT"],
+  ["agentes", "pide_aprobacion", "TEXT"],
+  ["agentes", "si_falla", "TEXT"],
+  ["agentes", "limite_salida", "INTEGER NOT NULL DEFAULT 1500"],
+  ["agentes", "ficha_completa", "TEXT"],
+  ["agentes", "origen", "TEXT"],
+  ["gastos", "chat_id", "INTEGER REFERENCES chats(id)"],
+  ["gastos", "concepto", "TEXT"],
+];

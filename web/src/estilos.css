@@ -1,13 +1,61 @@
-:root { font-family: system-ui, sans-serif; color-scheme: light dark; }
+:root { font-family: system-ui, sans-serif; color-scheme: light dark; --borde: #8884; --tenue: #8889; }
 body { margin: 0; }
+button, input, select, textarea { font: inherit; }
+button { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--borde); background: #8881; color: inherit; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.primario { background: #3554d1; color: #fff; border-color: #3554d1; }
+input, select, textarea { padding: 5px 7px; border: 1px solid var(--borde); border-radius: 6px; background: transparent; color: inherit; }
+textarea { resize: vertical; width: 100%; box-sizing: border-box; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; }
+label.casilla { flex-direction: row; align-items: center; gap: 6px; }
+
 .app { display: grid; grid-template: "lat sup sup" 48px "lat con chat" 1fr / 180px 1fr auto; height: 100vh; }
-.lateral { grid-area: lat; display: flex; flex-direction: column; gap: 2px; padding: 12px; border-right: 1px solid #8884; }
+.lateral { grid-area: lat; display: flex; flex-direction: column; gap: 2px; padding: 12px; border-right: 1px solid var(--borde); }
 .lateral h1 { font-size: 1.1rem; margin: 0 0 12px; }
 .lateral button { text-align: left; padding: 8px; border: 0; background: none; color: inherit; border-radius: 6px; cursor: pointer; }
 .lateral button.activa { background: #8883; font-weight: 600; }
-.superior { grid-area: sup; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid #8884; }
-.superior .espacio { flex: 1; }
+.superior { grid-area: sup; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--borde); }
+.superior .espacio, .fila .espacio { flex: 1; }
 .superior .parar { background: #c62828; color: #fff; border: 0; padding: 6px 10px; border-radius: 6px; }
+.gasto.ambar { background: #f9a82533; border-color: #f9a825; }
+.gasto.rojo { background: #c6282833; border-color: #c62828; }
 .contenido { grid-area: con; padding: 16px; overflow: auto; }
-.chat { grid-area: chat; width: 300px; padding: 12px; border-left: 1px solid #8884; display: flex; flex-direction: column; gap: 8px; }
-.chat textarea { flex: 1; }
+
+.fila { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.fila h3 { margin: 0; }
+.tenue { color: var(--tenue); }
+.pequeño { font-size: .8rem; margin: 0; }
+.error { color: #d32f2f; }
+.aviso { color: #b26a00; }
+.ok { color: #2e7d32; }
+.etiqueta { font-size: .75rem; padding: 2px 6px; border-radius: 10px; background: #8882; }
+.etiqueta.esperando { background: #f9a82533; }
+.etiqueta.trabajando { background: #3554d133; }
+.etiqueta.sin_herramienta { background: #c6282833; }
+
+.tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-top: 12px; }
+.tarjeta { border: 1px solid var(--borde); border-radius: 8px; padding: 12px; }
+.tarjeta h3 { margin: 0 0 2px; font-size: 1rem; }
+.tarjeta p { margin: 4px 0; }
+.tarjeta.inactiva { opacity: .55; }
+
+.ficha { display: flex; flex-direction: column; gap: 10px; max-width: 900px; }
+.ficha h4 { margin: 12px 0 0; }
+.rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.fuente { white-space: pre-wrap; font-size: .8rem; max-height: 320px; overflow: auto; padding: 8px; border: 1px solid var(--borde); border-radius: 6px; }
+.borrador { border: 1px solid var(--borde); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.borrador.descartado { opacity: .5; }
+
+.tabla { border-collapse: collapse; width: 100%; font-size: .9rem; }
+.tabla th, .tabla td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--borde); }
+
+.chat { grid-area: chat; width: 340px; padding: 12px; border-left: 1px solid var(--borde); display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.mensajes { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.burbuja { white-space: pre-wrap; padding: 6px 9px; border-radius: 8px; background: #8881; font-size: .9rem; }
+.burbuja.mia { background: #3554d122; align-self: flex-end; max-width: 90%; }
+.burbuja .meta { font-size: .7rem; color: var(--tenue); margin-bottom: 2px; }
+.selector { display: flex; }
+.selector button { flex: 1; border-radius: 0; }
+.selector button:first-child { border-radius: 6px 0 0 6px; }
+.selector button:last-child { border-radius: 0 6px 6px 0; }
+.selector button.activa { background: #3554d1; color: #fff; }

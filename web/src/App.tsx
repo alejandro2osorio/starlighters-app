@@ -1,25 +1,46 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { api, usd, type ResumenAgente } from "./api";
+import { AjustesPantalla } from "./pantallas/AjustesPantalla";
+import { Agentes } from "./pantallas/Agentes";
+import { Chat } from "./pantallas/Chat";
+import { Gastos } from "./pantallas/Gastos";
 
 export const PANTALLAS = [
   "Inicio", "Canales", "Nichos", "Producción", "Agentes", "Conectores",
   "Bandeja", "Conversaciones", "Gastos", "Informes", "Ajustes",
 ] as const;
+type Pantalla = (typeof PANTALLAS)[number];
 
 export function App() {
-  const [pantalla, setPantalla] = useState<(typeof PANTALLAS)[number]>("Inicio");
+  const [pantalla, setPantalla] = useState<Pantalla>("Inicio");
   const [chatAbierto, setChatAbierto] = useState(true);
+  const [agentes, setAgentes] = useState<ResumenAgente[]>([]);
+  const [agenteChat, setAgenteChat] = useState<number | null>(null);
+  const [gasto, setGasto] = useState<{ mes: number; tope: number } | null>(null);
+
+  const refrescar = useCallback(() => {
+    api<ResumenAgente[]>("/agentes").then(setAgentes).catch(() => {});
+    api<{ mes: number; tope: number }>("/gastos").then(setGasto).catch(() => {});
+  }, []);
+  useEffect(() => { refrescar(); }, [refrescar]);
+
+  const abrirChat = (a: ResumenAgente) => { setAgenteChat(a.id); setChatAbierto(true); };
+  const proporcion = gasto && gasto.tope > 0 ? gasto.mes / gasto.tope : 0;
+  const colorGasto = !gasto ? "" : proporcion >= 1 ? "rojo" : proporcion >= 0.8 ? "ambar" : "";
 
   return (
     <div className="app">
       <nav className="lateral" aria-label="Pantallas">
         <h1>Starlighters</h1>
         {PANTALLAS.map((p) => (
-          <button key={p} className={p === pantalla ? "activa" : ""} onClick={() => setPantalla(p)}>{p}</button>
+          <button key={p} className={p === pantalla ? "activa" : ""} onClick={() => { setPantalla(p); refrescar(); }}>{p}</button>
         ))}
       </nav>
       <header className="superior">
         <select aria-label="Canal activo"><option>Sin canales</option></select>
-        <span>Gasto del mes: $0 / sin tope</span>
+        <button className={`gasto ${colorGasto}`} onClick={() => setPantalla("Gastos")}>
+          Gasto del mes: {gasto ? `${usd(gasto.mes)} / ${usd(gasto.tope)}` : "…"}
+        </button>
         <button>Aprobaciones pendientes (0)</button>
         <span className="espacio" />
         <button className="parar">Parar todo</button>
@@ -28,16 +49,12 @@ export function App() {
       </header>
       <main className="contenido">
         <h2>{pantalla}</h2>
-        <p>Pantalla vacía (fase 1A).</p>
+        {pantalla === "Agentes" ? <Agentes abrirChat={abrirChat} alCambiar={refrescar} />
+          : pantalla === "Gastos" ? <Gastos alCambiar={refrescar} />
+          : pantalla === "Ajustes" ? <AjustesPantalla alCambiar={refrescar} />
+          : <p className="tenue">Pantalla pendiente de una fase posterior.</p>}
       </main>
-      {chatAbierto && (
-        <aside className="chat" aria-label="Chat">
-          <h3>Chat por agente</h3>
-          <p>Elige un agente para hablar con él.</p>
-          <select aria-label="Tipo"><option>Pregunta</option><option>Orden</option></select>
-          <textarea disabled placeholder="Disponible en la fase 1B" />
-        </aside>
-      )}
+      {chatAbierto && <Chat agentes={agentes} agenteId={agenteChat} elegir={setAgenteChat} alGastar={refrescar} />}
     </div>
   );
 }
