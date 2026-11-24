@@ -38,9 +38,12 @@ export function costoDe(modelo: string, uso: Uso): number {
   return Math.round(usd * 1e8) / 1e8;
 }
 
-/** Estimación conservadora de tokens de un texto, sin llamar a la API. */
+/**
+ * Estimación conservadora de tokens de un texto, sin llamar a la API:
+ * un token cada 2 caracteres y un 20 % de margen (con /2,5 la reserva quedó corta en el gasto #27).
+ */
 export function tokensAproximados(texto: string): number {
-  return Math.ceil(texto.length / 2.5);
+  return Math.ceil((texto.length / 2) * 1.2);
 }
 
 /** Peor caso de una llamada: toda la entrada estimada y el límite de salida completo. */

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, usd, type ResumenAgente } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, usd, type EstadoApp, type ResumenAgente } from "./api";
 import { AjustesPantalla } from "./pantallas/AjustesPantalla";
 import { Agentes } from "./pantallas/Agentes";
+import { Bandeja } from "./pantallas/Bandeja";
+import { Conversaciones } from "./pantallas/Conversaciones";
 import { Chat } from "./pantallas/Chat";
 import { Conectores } from "./pantallas/Conectores";
 import { Gastos } from "./pantallas/Gastos";
@@ -18,12 +20,40 @@ export function App() {
   const [agentes, setAgentes] = useState<ResumenAgente[]>([]);
   const [agenteChat, setAgenteChat] = useState<number | null>(null);
   const [gasto, setGasto] = useState<{ mes: number; tope: number } | null>(null);
+  const [estado, setEstado] = useState<EstadoApp | null>(null);
+  /** Sube cada vez que cambia algo en la mensajería, para que Bandeja y Conversaciones se recarguen. */
+  const [version, setVersion] = useState(0);
+  const [hiloElegido, setHiloElegido] = useState<number | null>(null);
+  const firma = useRef("");
 
   const refrescar = useCallback(() => {
     api<ResumenAgente[]>("/agentes").then(setAgentes).catch(() => {});
     api<{ mes: number; tope: number }>("/gastos").then(setGasto).catch(() => {});
+    api<EstadoApp>("/estado").then(setEstado).catch(() => {});
   }, []);
   useEffect(() => { refrescar(); }, [refrescar]);
+
+  // Estado en vivo: los agentes trabajan en segundo plano.
+  useEffect(() => {
+    const t = setInterval(() => {
+      api<EstadoApp>("/estado").then((e) => {
+        setEstado(e);
+        const f = `${e.turnos_en_cola}|${e.trabajando}|${e.bandeja_sin_leer}|${e.parado}`;
+        if (f !== firma.current) {
+          firma.current = f;
+          setVersion((v) => v + 1);
+          api<{ mes: number; tope: number }>("/gastos").then(setGasto).catch(() => {});
+        }
+      }).catch(() => {});
+    }, 2500);
+    return () => clearInterval(t);
+  }, []);
+
+  const pararOReanudar = async () => {
+    await api(estado?.parado ? "/reanudar" : "/parar", { body: {} }).catch(() => {});
+    refrescar(); setVersion((v) => v + 1);
+  };
+  const abrirHilo = (id: number) => { setHiloElegido(id); setPantalla("Conversaciones"); };
 
   const abrirChat = (a: ResumenAgente) => { setAgenteChat(a.id); setChatAbierto(true); };
   const proporcion = gasto && gasto.tope > 0 ? gasto.mes / gasto.tope : 0;
@@ -43,8 +73,14 @@ export function App() {
           Gasto del mes: {gasto ? `${usd(gasto.mes)} / ${usd(gasto.tope)}` : "…"}
         </button>
         <button>Aprobaciones pendientes (0)</button>
+        <button className={estado?.bandeja_sin_leer ? "con-aviso" : ""} onClick={() => setPantalla("Bandeja")}>
+          Bandeja ({estado?.bandeja_sin_leer ?? 0})
+        </button>
+        {estado?.trabajando && <span className="tenue pequeño">Trabajando: {estado.trabajando}{estado.turnos_en_cola > 1 ? ` (+${estado.turnos_en_cola - 1} en cola)` : ""}</span>}
         <span className="espacio" />
-        <button className="parar">Parar todo</button>
+        {estado?.parado
+          ? <button className="reanudar" onClick={pararOReanudar}>Reanudar</button>
+          : <button className="parar" onClick={pararOReanudar}>Parar todo</button>}
         <button>Nuevo canal</button>
         <button onClick={() => setChatAbierto(!chatAbierto)}>{chatAbierto ? "Ocultar chat" : "Chat"}</button>
       </header>
@@ -52,11 +88,13 @@ export function App() {
         <h2>{pantalla}</h2>
         {pantalla === "Agentes" ? <Agentes abrirChat={abrirChat} alCambiar={refrescar} />
           : pantalla === "Conectores" ? <Conectores />
+          : pantalla === "Bandeja" ? <Bandeja alCambiar={refrescar} version={version} abrirHilo={abrirHilo} />
+          : pantalla === "Conversaciones" ? <Conversaciones version={version} hiloInicial={hiloElegido} />
           : pantalla === "Gastos" ? <Gastos alCambiar={refrescar} />
           : pantalla === "Ajustes" ? <AjustesPantalla alCambiar={refrescar} />
           : <p className="tenue">Pantalla pendiente de una fase posterior.</p>}
       </main>
-      {chatAbierto && <Chat agentes={agentes} agenteId={agenteChat} elegir={setAgenteChat} alGastar={refrescar} />}
+      {chatAbierto && <Chat agentes={agentes} agenteId={agenteChat} elegir={setAgenteChat} alGastar={refrescar} parado={!!estado?.parado} />}
     </div>
   );
 }

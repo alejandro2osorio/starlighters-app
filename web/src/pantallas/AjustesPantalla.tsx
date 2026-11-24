@@ -83,6 +83,19 @@ export function AjustesPantalla({ alCambiar }: { alCambiar: () => void }) {
         </label>
       </div>
 
+      <h4>Frenos de la mensajería entre agentes</h4>
+      <div className="rejilla">
+        <label>Máximo de mensajes por tarea (hilo)
+          <input type="number" min="2" max="200" defaultValue={aj.max_mensajes_tarea}
+            onBlur={(e) => e.target.value !== aj.max_mensajes_tarea && guardar({ max_mensajes_tarea: e.target.value })} />
+        </label>
+        <label>Máximo de pasos encadenados sin intervención tuya
+          <input type="number" min="1" max="50" defaultValue={aj.max_pasos}
+            onBlur={(e) => e.target.value !== aj.max_pasos && guardar({ max_pasos: e.target.value })} />
+        </label>
+      </div>
+      <p className="tenue">Al llegar a un límite, el hilo se detiene y te llega un aviso a la Bandeja. Cada paso es una respuesta de un agente.</p>
+
       <h4>Origen de la importación de agentes (solo lectura)</h4>
       <div className="rejilla">
         <label>Carpeta de agentes

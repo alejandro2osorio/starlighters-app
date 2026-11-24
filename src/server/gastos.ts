@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { leerAjustes } from "./ajustes.js";
 import { costoMaximo } from "./llm/precios.js";
-import type { PeticionLLM, ProveedorLLM, RespuestaLLM } from "./llm/proveedor.js";
+import { ErrorDetenido, type PeticionLLM, type ProveedorLLM, type RespuestaLLM } from "./llm/proveedor.js";
 
 const DEL_MES = "strftime('%Y-%m', fecha, 'localtime') = strftime('%Y-%m', 'now', 'localtime')";
 
@@ -22,6 +22,7 @@ interface Llamada {
   agenteId: number | null;
   concepto: string;
   peticion: PeticionLLM;
+  tareaId?: number | null;
 }
 
 /**
@@ -30,10 +31,14 @@ interface Llamada {
  */
 export async function llamarConTope(db: DatabaseSync, motor: ProveedorLLM, l: Llamada): Promise<RespuestaLLM & { gastoId: number }> {
   const { peticion } = l;
-  const entrada = peticion.sistema + peticion.mensajes.map((m) => m.texto).join("\n");
+  // El esquema JSON también se envía al motor y cuenta como entrada.
+  const entrada = peticion.sistema + peticion.mensajes.map((m) => m.texto).join("\n")
+    + (peticion.esquemaJson ? JSON.stringify(peticion.esquemaJson) : "");
   const maximo = costoMaximo(peticion.modelo, entrada, peticion.maxTokens);
 
-  const tope = Number(leerAjustes(db).tope_mensual_usd);
+  const ajustes = leerAjustes(db);
+  if (ajustes.parado === "1") throw new ErrorDetenido("Todo está parado. Pulsa Reanudar en la barra superior.");
+  const tope = Number(ajustes.tope_mensual_usd);
   const mes = gastoDelMes(db);
   if (mes + maximo > tope) {
     throw new ErrorTope(
@@ -52,8 +57,8 @@ export async function llamarConTope(db: DatabaseSync, motor: ProveedorLLM, l: Ll
   }
 
   const gastoId = Number(
-    db.prepare("INSERT INTO gastos (agente_id, concepto, estimado) VALUES (?, ?, ?)")
-      .run(l.agenteId, l.concepto, maximo).lastInsertRowid,
+    db.prepare("INSERT INTO gastos (agente_id, concepto, estimado, tarea_id) VALUES (?, ?, ?, ?)")
+      .run(l.agenteId, l.concepto, maximo, l.tareaId ?? null).lastInsertRowid,
   );
   try {
     const r = await motor.responder(peticion);
@@ -61,7 +66,12 @@ export async function llamarConTope(db: DatabaseSync, motor: ProveedorLLM, l: Ll
       .run(r.costoUsd, r.costoEstimado ? `${l.concepto} (estimado, sesión)` : l.concepto, gastoId);
     return { ...r, gastoId };
   } catch (e) {
-    db.prepare("UPDATE gastos SET real = 0, concepto = ? WHERE id = ?").run(`${l.concepto} (falló)`, gastoId);
+    if (e instanceof ErrorDetenido) {
+      // Cortada a medias, Anthropic puede cobrarla igual: se cuenta el peor caso.
+      db.prepare("UPDATE gastos SET real = estimado, concepto = ? WHERE id = ?").run(`${l.concepto} (detenido; se cuenta el máximo)`, gastoId);
+    } else {
+      db.prepare("UPDATE gastos SET real = 0, concepto = ? WHERE id = ?").run(`${l.concepto} (falló)`, gastoId);
+    }
     throw e;
   }
 }

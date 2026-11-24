@@ -9,6 +9,8 @@ export interface PeticionLLM {
   maxTokens: number;
   /** Si se da, la respuesta debe ser JSON que cumpla este esquema. */
   esquemaJson?: Record<string, unknown>;
+  /** Corta la llamada en curso (botón Parar todo). */
+  señal?: AbortSignal;
 }
 
 export interface RespuestaLLM {
@@ -26,6 +28,12 @@ export interface ProveedorLLM {
   responder(p: PeticionLLM): Promise<RespuestaLLM>;
   /** Comprueba que el motor está configurado, sin gastar tokens. */
   probar(): Promise<{ ok: boolean; detalle: string }>;
+}
+
+/** La llamada se cortó porque el dueño pulsó Parar todo. */
+export class ErrorDetenido extends Error {
+  readonly estado = 409;
+  constructor(message = "Detenido por el dueño (Parar todo).") { super(message); }
 }
 
 export class ErrorMotor extends Error {

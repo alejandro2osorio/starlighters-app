@@ -1,5 +1,5 @@
 import { carpetaDeDatos } from "../datos.js";
-import { ErrorMotor, type PeticionLLM, type ProveedorLLM, type RespuestaLLM } from "./proveedor.js";
+import { ErrorDetenido, ErrorMotor, type PeticionLLM, type ProveedorLLM, type RespuestaLLM } from "./proveedor.js";
 
 /**
  * Opción secundaria, desactivada por defecto: usa la sesión de Claude del dueño
@@ -20,6 +20,9 @@ export class ProveedorSesionClaude implements ProveedorLLM {
     const env = { ...process.env };
     delete env.ANTHROPIC_API_KEY;
     delete env.ANTHROPIC_AUTH_TOKEN;
+    const control = new AbortController();
+    if (p.señal?.aborted) throw new ErrorDetenido();
+    p.señal?.addEventListener("abort", () => control.abort(), { once: true });
     try {
       for await (const m of query({
         prompt: historial,
@@ -32,6 +35,7 @@ export class ProveedorSesionClaude implements ProveedorLLM {
           settingSources: [],
           cwd: carpetaDeDatos(),
           env,
+          abortController: control,
         },
       })) {
         if (m.type !== "result") continue;
@@ -46,6 +50,7 @@ export class ProveedorSesionClaude implements ProveedorLLM {
         };
       }
     } catch (e) {
+      if (p.señal?.aborted) throw new ErrorDetenido();
       if (e instanceof ErrorMotor) throw e;
       throw new ErrorMotor(`No se pudo usar la sesión de Claude: ${e instanceof Error ? e.message : e}`);
     }

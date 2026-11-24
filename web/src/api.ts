@@ -30,7 +30,26 @@ export interface Modelo { id: string; nombre: string; precio: { entrada: number;
 export interface Ajustes {
   modo_motor: "api" | "sesion"; modelo_por_defecto: string; tope_mensual_usd: string;
   ruta_agentes: string; ruta_fichas: string; carpeta_salidas: string; clave_guardada: boolean; modelos: Modelo[];
+  max_mensajes_tarea: string; max_pasos: string; parado: string;
 }
+
+export interface EstadoApp { parado: boolean; turnos_en_cola: number; trabajando: string | null; bandeja_sin_leer: number }
+
+export interface ElementoBandeja {
+  id: number; de: string; tipo: TipoMensaje; contenido: string; fecha: string; leido: number; aviso: string | null; costo: number;
+  tarea_id: number | null; hilo_id: number | null; hilo_titulo: string | null; hilo_estado: string | null;
+  salida_id: number | null; salida_titulo: string | null; salida_contenido: string | null; salida_tipo: string | null; respondida: number;
+}
+
+export type TipoMensaje = "orden" | "pregunta" | "resultado" | "observacion";
+export const TIPOS: Record<TipoMensaje, string> = { orden: "Orden", pregunta: "Pregunta", resultado: "Resultado", observacion: "Observación" };
+
+export const ESTADOS_TAREA: Record<string, string> = {
+  pendiente: "Pendiente", en_curso: "En curso", entregada: "Entregada", devuelta: "Devuelta", bloqueada: "Bloqueada",
+  esperando_aprobacion: "Esperando aprobación", hecha: "Hecha",
+};
+
+export const fecha = (f: string | null | undefined) => (f ? new Date(f.replace(" ", "T") + "Z").toLocaleString() : "—");
 
 export interface MensajeChat { id: number; rol: "dueño" | "agente"; tipo: "pregunta" | "orden"; contenido: string; costo: number; fecha?: string }
 

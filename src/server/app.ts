@@ -16,8 +16,9 @@ import { gastoDelMes } from "./gastos.js";
 import { prepararImportacion, type Borrador } from "./importar.js";
 import { ProveedorAnthropicApi } from "./llm/anthropicApi.js";
 import { MODELOS } from "./llm/precios.js";
-import { ErrorMotor, type ProveedorLLM } from "./llm/proveedor.js";
+import { ErrorDetenido, ErrorMotor, type ProveedorLLM } from "./llm/proveedor.js";
 import { ProveedorSesionClaude } from "./llm/sesionClaude.js";
+import { DUEÑO, Mensajeria, SISTEMA, TIPOS_MENSAJE } from "./mensajeria.js";
 
 export interface Dependencias {
   credenciales?: Credenciales;
@@ -39,6 +40,8 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
   const crearMotor = deps.crearMotor ?? motorReal;
   const motor = () => crearMotor(leerAjustes(db).modo_motor, cred.leer(CLAVE_ANTHROPIC));
   const conectores = deps.conectores ?? new Conectores(db);
+  const mensajeria = new Mensajeria(db, motor);
+  app.decorate("mensajeria", mensajeria);
   const preparaciones = new Map<string, { creado: number; borradores: Borrador[] }>();
 
   app.setErrorHandler((err: Error & { estado?: number; statusCode?: number }, _req, reply) => {
@@ -63,7 +66,8 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
   }));
 
   app.put("/api/ajustes", async (req, reply) => {
-    const c = (req.body ?? {}) as Partial<Ajustes>;
+    const c = { ...((req.body ?? {}) as Partial<Ajustes>) };
+    delete c.parado; // Solo con Parar todo y Reanudar.
     const error = validarAjustes(c);
     if (error) return fallo(reply, 400, error);
     guardarAjustes(db, c);
@@ -217,8 +221,10 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
     return conectores.detectar(claveDe(req.params), true);
   });
 
-  app.post("/api/conectores/:clave/probar", async (req, reply) =>
-    reply.status(202).send(conectores.usar({ clave: claveDe(req.params), orden: "probar", agenteId: null })));
+  app.post("/api/conectores/:clave/probar", async (req, reply) => {
+    if (leerAjustes(db).parado === "1") throw new ErrorDetenido("Todo está parado. Pulsa Reanudar en la barra superior.");
+    return reply.status(202).send(conectores.usar({ clave: claveDe(req.params), orden: "probar", agenteId: null }));
+  });
 
   app.put("/api/conectores/:clave/permisos/:agente", async (req) => {
     const b = (req.body ?? {}) as { permitido?: boolean; tope?: number | null; exige_aprobacion?: boolean };
@@ -233,6 +239,111 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
   app.post("/api/cola/:id/cancelar", async (req, reply) =>
     conectores.cola.cancelar(idDe(req.params)) ? { ok: true } : fallo(reply, 409, "Esa tarea ya terminó."));
 
+  // ---- Mensajería entre agentes (1D) ----
+  app.post("/api/ordenes", async (req, reply) => {
+    const contenido = String((req.body as { contenido?: unknown } | null)?.contenido ?? "").trim();
+    if (!contenido) return fallo(reply, 400, "Escribe la orden.");
+    if (contenido.length > 8000) return fallo(reply, 400, "La orden es demasiado larga (máximo 8000 caracteres).");
+    motor(); // Falla aquí, antes de crear el hilo, si falta la clave.
+    const r = mensajeria.ordenar(contenido);
+    // Queda también en el chat de Andrés, para que el dueño la vea donde la dio.
+    const ins = db.prepare("INSERT INTO chats (agente_id, rol, tipo, contenido, costo) VALUES (?, ?, 'orden', ?, 0)");
+    const idDueño = Number(ins.run(r.director.id, "dueño", contenido).lastInsertRowid);
+    const aviso = `Orden recibida: hilo #${r.hilo}. La reparto al equipo; el resultado te llegará a la Bandeja.`;
+    const idAgente = Number(ins.run(r.director.id, "agente", aviso).lastInsertRowid);
+    return reply.status(202).send({
+      ...r,
+      pregunta: { id: idDueño, rol: "dueño", tipo: "orden", contenido, costo: 0 },
+      respuesta: { id: idAgente, rol: "agente", tipo: "orden", contenido: aviso, costo: 0 },
+    });
+  });
+
+  app.post("/api/parar", async () => {
+    const r = mensajeria.parar();
+    let pesadas = 0;
+    for (const t of conectores.cola.listar()) {
+      if ((t.estado === "en_curso" || t.estado === "en_espera") && conectores.cola.cancelar(t.id)) pesadas++;
+    }
+    return { ...r, pesadas };
+  });
+
+  app.post("/api/reanudar", async () => mensajeria.reanudar());
+
+  app.get("/api/estado", async () => ({
+    ...mensajeria.estadoActual(),
+    bandeja_sin_leer: (db.prepare("SELECT COUNT(*) AS n FROM mensajes WHERE para = ? AND leido = 0").get(DUEÑO) as { n: number }).n,
+  }));
+
+  // Bandeja: lo que necesita la atención del dueño.
+  const FILTROS: Record<string, string> = {
+    todos: "1",
+    resultados: "m.tipo = 'resultado' AND m.aviso IS NULL",
+    preguntas: "m.tipo = 'pregunta'",
+    avisos: "m.aviso IS NOT NULL",
+  };
+
+  app.get("/api/bandeja", async (req, reply) => {
+    const q = req.query as { filtro?: string; no_leidos?: string };
+    const filtro = FILTROS[q.filtro ?? "todos"];
+    if (!filtro) return fallo(reply, 400, "Filtro no válido.");
+    return db.prepare(`
+      SELECT m.id, m.de, m.tipo, m.contenido, m.fecha, m.leido, m.aviso, m.costo, m.tarea_id,
+        t.hilo_id, h.titulo AS hilo_titulo, h.estado AS hilo_estado,
+        m.salida_id, s.titulo AS salida_titulo, s.contenido AS salida_contenido, s.tipo AS salida_tipo,
+        (m.tipo = 'pregunta' AND EXISTS (SELECT 1 FROM mensajes r WHERE r.de = ? AND r.para_id = m.de_id
+          AND r.tarea_id = m.tarea_id AND r.id > m.id)) AS respondida
+      FROM mensajes m
+      LEFT JOIN tareas t ON t.id = m.tarea_id LEFT JOIN tareas h ON h.id = t.hilo_id
+      LEFT JOIN salidas s ON s.id = m.salida_id
+      WHERE m.para = ? AND ${filtro} ${q.no_leidos === "1" ? "AND m.leido = 0" : ""}
+      ORDER BY m.id DESC LIMIT 300`).all(DUEÑO, DUEÑO);
+  });
+
+  app.post("/api/bandeja/leer-todo", async () => {
+    const r = db.prepare("UPDATE mensajes SET leido = 1 WHERE para = ? AND leido = 0").run(DUEÑO);
+    return { marcados: Number(r.changes) };
+  });
+
+  app.post("/api/bandeja/:id/leido", async (req, reply) => {
+    const leido = (req.body as { leido?: boolean } | null)?.leido !== false;
+    const r = db.prepare("UPDATE mensajes SET leido = ? WHERE id = ? AND para = ?").run(leido ? 1 : 0, idDe(req.params), DUEÑO);
+    return r.changes ? { ok: true } : fallo(reply, 404, "Mensaje no encontrado.");
+  });
+
+  app.post("/api/bandeja/:id/responder", async (req, reply) => {
+    const contenido = String((req.body as { contenido?: unknown } | null)?.contenido ?? "").trim();
+    if (!contenido) return fallo(reply, 400, "Escribe la respuesta.");
+    if (contenido.length > 4000) return fallo(reply, 400, "La respuesta es demasiado larga (máximo 4000 caracteres).");
+    motor();
+    return mensajeria.responder(idDe(req.params), contenido);
+  });
+
+  // Conversaciones: hilos entre agentes, solo lectura.
+  app.get("/api/hilos", async () => db.prepare(`
+    SELECT h.id, h.titulo, h.estado, h.creado, h.actualizado, a.nombre AS agente,
+      (SELECT COUNT(*) FROM mensajes m JOIN tareas t ON t.id = m.tarea_id WHERE t.hilo_id = h.id AND m.de <> ?) AS mensajes,
+      (SELECT COALESCE(SUM(COALESCE(g.real, g.estimado)), 0) FROM gastos g JOIN tareas t ON t.id = g.tarea_id WHERE t.hilo_id = h.id) AS costo,
+      (SELECT GROUP_CONCAT(DISTINCT x.nombre) FROM tareas t JOIN agentes x ON x.id = t.agente_id WHERE t.hilo_id = h.id) AS agentes
+    FROM tareas h LEFT JOIN agentes a ON a.id = h.agente_id
+    WHERE h.id = h.hilo_id ORDER BY h.id DESC LIMIT 200`).all(SISTEMA));
+
+  app.get("/api/hilos/:id", async (req, reply) => {
+    const id = idDe(req.params);
+    const hilo = db.prepare("SELECT id, titulo, estado, creado FROM tareas WHERE id = ? AND hilo_id = id").get(id);
+    if (!hilo) return fallo(reply, 404, "Hilo no encontrado.");
+    const tareas = db.prepare(`
+      SELECT t.id, t.titulo, t.estado, t.intentos, t.costo, t.creado, t.actualizado,
+        a.nombre AS agente, o.nombre AS ordenante
+      FROM tareas t LEFT JOIN agentes a ON a.id = t.agente_id LEFT JOIN agentes o ON o.id = t.ordenante_id
+      WHERE t.hilo_id = ? ORDER BY t.id`).all(id);
+    const mensajes = db.prepare(`
+      SELECT m.id, m.de, m.para, m.tipo, m.contenido, m.fecha, m.costo, m.aviso, m.tarea_id,
+        m.salida_id, s.titulo AS salida_titulo, s.contenido AS salida_contenido
+      FROM mensajes m JOIN tareas t ON t.id = m.tarea_id LEFT JOIN salidas s ON s.id = m.salida_id
+      WHERE t.hilo_id = ? ORDER BY m.id`).all(id);
+    return { hilo, tareas, mensajes, tipos: TIPOS_MENSAJE };
+  });
+
   // ---- Gastos ----
   app.get("/api/gastos", async () => ({
     mes: gastoDelMes(db),
@@ -245,10 +356,18 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
   }));
 
   app.addHook("onClose", async () => {
+    mensajeria.cerrar();
     for (const t of conectores.cola.listar()) if (t.estado === "en_curso" || t.estado === "en_espera") conectores.cola.cancelar(t.id);
   });
 
   const web = resolve(import.meta.dirname, "../../web/dist");
   if (existsSync(web)) await app.register(fastifyStatic, { root: web });
   return app;
+}
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** Cola de turnos entre agentes; las pruebas esperan a que se vacíe. */
+    mensajeria: Mensajeria;
+  }
 }
