@@ -92,6 +92,11 @@ export function AjustesPantalla({ alCambiar }: { alCambiar: () => void }) {
           <input defaultValue={aj.ruta_fichas} onBlur={(e) => e.target.value !== aj.ruta_fichas && guardar({ ruta_fichas: e.target.value })} />
         </label>
       </div>
+      <h4>Carpeta de salidas</h4>
+      <label>Único lugar donde los conectores escriben (vacío = carpeta de datos\salidas)
+        <input defaultValue={aj.carpeta_salidas} placeholder="%APPDATA%\StarlightersApp\salidas"
+          onBlur={(e) => e.target.value !== aj.carpeta_salidas && guardar({ carpeta_salidas: e.target.value })} />
+      </label>
       {mensaje && <p className="ok">{mensaje}</p>}
     </section>
   );

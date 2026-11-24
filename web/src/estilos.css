@@ -59,3 +59,5 @@ label.casilla { flex-direction: row; align-items: center; gap: 6px; }
 .selector button:first-child { border-radius: 6px 0 0 6px; }
 .selector button:last-child { border-radius: 0 6px 6px 0; }
 .selector button.activa { background: #3554d1; color: #fff; }
+.conectores { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; max-width: 1000px; }
+.conectores ol { margin: 4px 0; padding-left: 20px; font-size: .9rem; }

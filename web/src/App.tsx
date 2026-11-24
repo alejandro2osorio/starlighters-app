@@ -3,6 +3,7 @@ import { api, usd, type ResumenAgente } from "./api";
 import { AjustesPantalla } from "./pantallas/AjustesPantalla";
 import { Agentes } from "./pantallas/Agentes";
 import { Chat } from "./pantallas/Chat";
+import { Conectores } from "./pantallas/Conectores";
 import { Gastos } from "./pantallas/Gastos";
 
 export const PANTALLAS = [
@@ -50,6 +51,7 @@ export function App() {
       <main className="contenido">
         <h2>{pantalla}</h2>
         {pantalla === "Agentes" ? <Agentes abrirChat={abrirChat} alCambiar={refrescar} />
+          : pantalla === "Conectores" ? <Conectores />
           : pantalla === "Gastos" ? <Gastos alCambiar={refrescar} />
           : pantalla === "Ajustes" ? <AjustesPantalla alCambiar={refrescar} />
           : <p className="tenue">Pantalla pendiente de una fase posterior.</p>}

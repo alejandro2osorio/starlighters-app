@@ -1,6 +1,6 @@
 # Starlighters App
 
-Dashboard local de Starlighters Studios. Hecho: 1A (servidor, base de datos, interfaz base) y 1B (agentes, chat, motor Claude con tope).
+Dashboard local de Starlighters Studios. Hecho: 1A (servidor, base de datos, interfaz base), 1B (agentes, chat, motor Claude con tope) y 1C (conectores).
 Especificación: `starlighters_studios/Starlighters Studios – Especificación Fase 1 y arquitectura del Dashboard.md`. Reglas de construcción: `CLAUDE.md`.
 
 ## Requisitos
@@ -15,6 +15,9 @@ Desarrollo con recarga: `pnpm dev` (interfaz en http://127.0.0.1:5173).
 
 ## Motor
 En Ajustes se pega la clave de API de Anthropic; se guarda en el Administrador de credenciales de Windows (servicio `StarlightersApp`). Modelo por defecto: Claude Haiku 5.5. Tope mensual por defecto: 5 USD. Los precios usados para calcular el costo están en `src/server/llm/precios.ts`.
+
+## Conectores (1C)
+FFmpeg (montaje y render, NVENC si funciona), Piper (voz local) y Whisper (subtítulos) se detectan solos; la pantalla Conectores muestra cómo instalar lo que falte. Todos nacen desactivados. Las tareas pesadas pasan por una cola de una en una, con límite de tiempo y botón Cancelar. Los conectores solo escriben en la carpeta de salidas (`%APPDATA%\StarlightersApp\salidas`, se cambia en Ajustes).
 
 ## Datos
 La base de datos se crea en `%APPDATA%\StarlightersApp\starlighters.db` (se cambia con `STARLIGHTERS_DATA_DIR`). Nada se guarda en este repositorio.

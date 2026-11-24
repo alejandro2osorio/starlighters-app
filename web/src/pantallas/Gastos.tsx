@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, usd } from "../api";
 
-interface Gasto { id: number; fecha: string; concepto: string | null; estimado: number; real: number | null; agente: string | null }
+interface Gasto {
+  id: number; fecha: string; concepto: string | null; estimado: number; real: number | null; agente: string | null;
+  conector: string | null; duracion_ms: number | null; resultado: string | null; detalle: string | null;
+}
 
 export function Gastos({ alCambiar }: { alCambiar: () => void }) {
   const [datos, setDatos] = useState<{ mes: number; tope: number; lista: Gasto[] } | null>(null);
@@ -22,7 +25,7 @@ export function Gastos({ alCambiar }: { alCambiar: () => void }) {
   if (!datos) return <p className="tenue">Cargando…</p>;
   const porAgente = new Map<string, number>();
   for (const g of datos.lista) {
-    const k = g.agente ?? "Sin agente (importación)";
+    const k = g.agente ?? (g.conector ? "Dueño (pruebas de conectores)" : "Sin agente (importación)");
     porAgente.set(k, (porAgente.get(k) ?? 0) + (g.real ?? g.estimado));
   }
 
@@ -42,16 +45,18 @@ export function Gastos({ alCambiar }: { alCambiar: () => void }) {
 
       <h4>Movimientos</h4>
       <table className="tabla">
-        <thead><tr><th>Fecha</th><th>Agente</th><th>Concepto</th><th>Estimado máx.</th><th>Real</th></tr></thead>
+        <thead><tr><th>Fecha</th><th>Agente</th><th>Conector</th><th>Concepto</th><th>Duración</th><th>Resultado</th><th>Estimado máx.</th><th>Real</th></tr></thead>
         <tbody>
           {datos.lista.map((g) => (
             <tr key={g.id}>
               <td>{new Date(g.fecha.replace(" ", "T") + "Z").toLocaleString()}</td>
-              <td>{g.agente ?? "—"}</td><td>{g.concepto ?? "—"}</td>
+              <td>{g.agente ?? "—"}</td><td>{g.conector ?? "—"}</td><td>{g.concepto ?? "—"}</td>
+              <td>{g.duracion_ms == null ? "—" : `${(g.duracion_ms / 1000).toFixed(1)} s`}</td>
+              <td title={g.detalle ?? ""}>{g.resultado ?? "—"}</td>
               <td>{usd(g.estimado)}</td><td>{g.real === null ? "en curso" : usd(g.real)}</td>
             </tr>
           ))}
-          {!datos.lista.length && <tr><td colSpan={5} className="tenue">Sin gastos todavía.</td></tr>}
+          {!datos.lista.length && <tr><td colSpan={8} className="tenue">Sin gastos todavía.</td></tr>}
         </tbody>
       </table>
     </section>

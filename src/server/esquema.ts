@@ -6,6 +6,23 @@ export const TABLAS = [
 
 const ahora = "TEXT NOT NULL DEFAULT (datetime('now'))";
 
+/** Tipos de conector. 1C añade «montaje» (FFmpeg) y «subtitulos» (Whisper). */
+export const TIPOS_CONECTOR = ["video", "voz", "imagen", "busqueda", "publicacion", "montaje", "subtitulos"] as const;
+
+/** Definición de `conectores`; la usa también la migración de la 1C. Todo conector nace desactivado. */
+export function definicionConectores(nombre: string) {
+  return `CREATE TABLE IF NOT EXISTS ${nombre} (
+  id INTEGER PRIMARY KEY, clave TEXT UNIQUE, nombre TEXT NOT NULL,
+  tipo TEXT NOT NULL CHECK (tipo IN (${TIPOS_CONECTOR.map((t) => `'${t}'`).join(",")})),
+  estado TEXT NOT NULL DEFAULT 'desactivado' CHECK (estado IN ('desactivado','activado')),
+  uso_comercial TEXT NOT NULL DEFAULT 'por_verificar'
+    CHECK (uso_comercial IN ('si','no','por_verificar')),
+  referencia_clave TEXT, costo_mes REAL NOT NULL DEFAULT 0,
+  respaldo_id INTEGER REFERENCES conectores(id),
+  config TEXT NOT NULL DEFAULT '{}'
+);`;
+}
+
 export const ESQUEMA = `
 CREATE TABLE IF NOT EXISTS canales (
   id INTEGER PRIMARY KEY, nombre TEXT NOT NULL, handle TEXT, nicho TEXT,
@@ -32,15 +49,7 @@ CREATE TABLE IF NOT EXISTS agentes (
   limite_salida INTEGER NOT NULL DEFAULT 1500,
   ficha_completa TEXT, origen TEXT
 );
-CREATE TABLE IF NOT EXISTS conectores (
-  id INTEGER PRIMARY KEY, nombre TEXT NOT NULL,
-  tipo TEXT NOT NULL CHECK (tipo IN ('video','voz','imagen','busqueda','publicacion')),
-  estado TEXT NOT NULL DEFAULT 'desconectado',
-  uso_comercial TEXT NOT NULL DEFAULT 'por_verificar'
-    CHECK (uso_comercial IN ('si','no','por_verificar')),
-  referencia_clave TEXT, costo_mes REAL NOT NULL DEFAULT 0,
-  respaldo_id INTEGER REFERENCES conectores(id)
-);
+${definicionConectores("conectores")}
 CREATE TABLE IF NOT EXISTS permisos (
   id INTEGER PRIMARY KEY,
   agente_id INTEGER NOT NULL REFERENCES agentes(id) ON DELETE CASCADE,
@@ -89,7 +98,8 @@ CREATE TABLE IF NOT EXISTS gastos (
   id INTEGER PRIMARY KEY, conector_id INTEGER REFERENCES conectores(id),
   agente_id INTEGER REFERENCES agentes(id), video_id INTEGER REFERENCES videos(id),
   estimado REAL NOT NULL DEFAULT 0, real REAL, fecha ${ahora},
-  chat_id INTEGER REFERENCES chats(id), concepto TEXT
+  chat_id INTEGER REFERENCES chats(id), concepto TEXT,
+  duracion_ms INTEGER, resultado TEXT, detalle TEXT
 );
 CREATE TABLE IF NOT EXISTS ajustes (
   clave TEXT PRIMARY KEY, valor TEXT NOT NULL
@@ -114,4 +124,8 @@ export const COLUMNAS_1B: [tabla: string, columna: string, definicion: string][]
   ["agentes", "origen", "TEXT"],
   ["gastos", "chat_id", "INTEGER REFERENCES chats(id)"],
   ["gastos", "concepto", "TEXT"],
+  // 1C: registro de cada uso de un conector.
+  ["gastos", "duracion_ms", "INTEGER"],
+  ["gastos", "resultado", "TEXT"],
+  ["gastos", "detalle", "TEXT"],
 ];

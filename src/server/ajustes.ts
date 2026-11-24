@@ -1,4 +1,7 @@
+import { mkdirSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { carpetaDeDatos } from "./datos.js";
 
 export const AJUSTES_POR_DEFECTO = {
   /** "api" (clave de API, modo principal) o "sesion" (sesión de Claude del dueño, opcional). */
@@ -7,6 +10,8 @@ export const AJUSTES_POR_DEFECTO = {
   tope_mensual_usd: "5",
   ruta_agentes: "C:\\Users\\aleja\\Documents\\starlighters_studios\\.claude\\agents",
   ruta_fichas: "C:\\Users\\aleja\\Documents\\starlighters_studios\\empresa\\fichas-agentes.md",
+  /** Vacío = <carpeta de datos>\salidas. Único lugar donde los conectores escriben. */
+  carpeta_salidas: "",
 } as const;
 
 export type ClaveAjuste = keyof typeof AJUSTES_POR_DEFECTO;
@@ -35,5 +40,16 @@ export function validarAjustes(c: Partial<Ajustes>): string | null {
     const n = Number(c.tope_mensual_usd);
     if (!Number.isFinite(n) || n < 0) return "El tope mensual debe ser un número mayor o igual a 0";
   }
+  if (c.carpeta_salidas) {
+    if (!isAbsolute(c.carpeta_salidas)) return "La carpeta de salidas debe ser una ruta completa (p. ej. D:\\Salidas).";
+    if (/starlighters_studios/i.test(c.carpeta_salidas)) return "La carpeta de salidas no puede estar dentro de starlighters_studios.";
+  }
   return null;
+}
+
+/** Carpeta de salidas: el único sitio donde los conectores pueden escribir. */
+export function carpetaDeSalidas(db: DatabaseSync): string {
+  const dir = resolve(leerAjustes(db).carpeta_salidas || join(carpetaDeDatos(), "salidas"));
+  mkdirSync(dir, { recursive: true });
+  return dir;
 }

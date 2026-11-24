@@ -130,7 +130,7 @@ function Ficha({ inicial, alCerrar, abrirChat }: {
           <label key={k}>{t}<textarea rows={2} value={(a[k] as string) ?? ""} onChange={(e) => poner(k, e.target.value)} /></label>
         ))}
       </div>
-      <p className="tenue">Los conectores permitidos se asignarán aquí cuando exista la pantalla Conectores (parte 1C).</p>
+      <p className="tenue">Los conectores que puede usar este agente se asignan en la pantalla Conectores, en «Permisos por agente».</p>
 
       {a.ficha_completa && (
         <details open={verFicha} onToggle={(e) => setVerFicha((e.target as HTMLDetailsElement).open)}>

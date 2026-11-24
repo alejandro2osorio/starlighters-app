@@ -29,7 +29,7 @@ export interface Modelo { id: string; nombre: string; precio: { entrada: number;
 
 export interface Ajustes {
   modo_motor: "api" | "sesion"; modelo_por_defecto: string; tope_mensual_usd: string;
-  ruta_agentes: string; ruta_fichas: string; clave_guardada: boolean; modelos: Modelo[];
+  ruta_agentes: string; ruta_fichas: string; carpeta_salidas: string; clave_guardada: boolean; modelos: Modelo[];
 }
 
 export interface MensajeChat { id: number; rol: "dueño" | "agente"; tipo: "pregunta" | "orden"; contenido: string; costo: number; fecha?: string }

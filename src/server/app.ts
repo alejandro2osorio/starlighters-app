@@ -11,6 +11,7 @@ import {
 import { guardarAjustes, leerAjustes, validarAjustes, type Ajustes } from "./ajustes.js";
 import { CLAVE_ANTHROPIC, credencialesDelSistema, type Credenciales } from "./credenciales.js";
 import { TABLAS } from "./esquema.js";
+import { Conectores } from "./conectores/registro.js";
 import { gastoDelMes } from "./gastos.js";
 import { prepararImportacion, type Borrador } from "./importar.js";
 import { ProveedorAnthropicApi } from "./llm/anthropicApi.js";
@@ -22,6 +23,8 @@ export interface Dependencias {
   credenciales?: Credenciales;
   /** Permite a las pruebas sustituir el motor real. */
   crearMotor?: (modo: string, clave: string | null) => ProveedorLLM;
+  /** Permite a las pruebas usar un catálogo de conectores falso. */
+  conectores?: Conectores;
 }
 
 function motorReal(modo: string, clave: string | null): ProveedorLLM {
@@ -35,6 +38,7 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
   const cred = deps.credenciales ?? credencialesDelSistema;
   const crearMotor = deps.crearMotor ?? motorReal;
   const motor = () => crearMotor(leerAjustes(db).modo_motor, cred.leer(CLAVE_ANTHROPIC));
+  const conectores = deps.conectores ?? new Conectores(db);
   const preparaciones = new Map<string, { creado: number; borradores: Borrador[] }>();
 
   app.setErrorHandler((err: Error & { estado?: number; statusCode?: number }, _req, reply) => {
@@ -192,14 +196,57 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
     return { guardados };
   });
 
+  // ---- Conectores y cola de tareas pesadas ----
+  const claveDe = (p: unknown) => String((p as { clave: string }).clave);
+
+  app.get("/api/conectores", async (req) =>
+    conectores.listar((req.query as { detectar?: string }).detectar === "1"));
+
+  app.post("/api/conectores/:clave/activar", async (req) => {
+    await conectores.activar(claveDe(req.params));
+    return { ok: true };
+  });
+
+  app.post("/api/conectores/:clave/desactivar", async (req) => {
+    conectores.desactivar(claveDe(req.params));
+    return { ok: true };
+  });
+
+  app.put("/api/conectores/:clave/config", async (req) => {
+    conectores.guardarConfig(claveDe(req.params), (req.body ?? {}) as Record<string, unknown>);
+    return conectores.detectar(claveDe(req.params), true);
+  });
+
+  app.post("/api/conectores/:clave/probar", async (req, reply) =>
+    reply.status(202).send(conectores.usar({ clave: claveDe(req.params), orden: "probar", agenteId: null })));
+
+  app.put("/api/conectores/:clave/permisos/:agente", async (req) => {
+    const b = (req.body ?? {}) as { permitido?: boolean; tope?: number | null; exige_aprobacion?: boolean };
+    conectores.ponerPermiso(claveDe(req.params), Number((req.params as { agente: string }).agente), {
+      permitido: !!b.permitido, tope: b.tope ?? null, exige_aprobacion: b.exige_aprobacion,
+    });
+    return { ok: true };
+  });
+
+  app.get("/api/cola", async () => conectores.cola.listar());
+
+  app.post("/api/cola/:id/cancelar", async (req, reply) =>
+    conectores.cola.cancelar(idDe(req.params)) ? { ok: true } : fallo(reply, 409, "Esa tarea ya terminó."));
+
   // ---- Gastos ----
   app.get("/api/gastos", async () => ({
     mes: gastoDelMes(db),
     tope: Number(leerAjustes(db).tope_mensual_usd),
     lista: db.prepare(`
-      SELECT g.id, g.fecha, g.concepto, g.estimado, g.real, g.chat_id, a.nombre AS agente
-      FROM gastos g LEFT JOIN agentes a ON a.id = g.agente_id ORDER BY g.id DESC LIMIT 200`).all(),
+      SELECT g.id, g.fecha, g.concepto, g.estimado, g.real, g.chat_id, g.duracion_ms, g.resultado, g.detalle,
+        a.nombre AS agente, c.nombre AS conector
+      FROM gastos g LEFT JOIN agentes a ON a.id = g.agente_id LEFT JOIN conectores c ON c.id = g.conector_id
+      ORDER BY g.id DESC LIMIT 200`).all(),
   }));
+
+  app.addHook("onClose", async () => {
+    for (const t of conectores.cola.listar()) if (t.estado === "en_curso" || t.estado === "en_espera") conectores.cola.cancelar(t.id);
+  });
 
   const web = resolve(import.meta.dirname, "../../web/dist");
   if (existsSync(web)) await app.register(fastifyStatic, { root: web });
