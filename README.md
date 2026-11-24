@@ -1,6 +1,6 @@
 # Starlighters App
 
-Dashboard local de Starlighters Studios. Hecho: 1A (servidor, base de datos, interfaz base), 1B (agentes, chat, motor Claude con tope) y 1C (conectores).
+Dashboard local de Starlighters Studios. Hecho: 1A (servidor, base de datos, interfaz base), 1B (agentes, chat, motor Claude con tope), 1C (conectores) y 1D (mensajería entre agentes y Bandeja).
 Especificación: `starlighters_studios/Starlighters Studios – Especificación Fase 1 y arquitectura del Dashboard.md`. Reglas de construcción: `CLAUDE.md`.
 
 ## Requisitos
@@ -18,6 +18,9 @@ En Ajustes se pega la clave de API de Anthropic; se guarda en el Administrador d
 
 ## Conectores (1C)
 FFmpeg (montaje y render, NVENC si funciona), Piper (voz local) y Whisper (subtítulos) se detectan solos; la pantalla Conectores muestra cómo instalar lo que falte. Todos nacen desactivados. Las tareas pesadas pasan por una cola de una en una, con límite de tiempo y botón Cancelar. Los conectores solo escriben en la carpeta de salidas (`%APPDATA%\StarlightersApp\salidas`, se cambia en Ajustes).
+
+## Mensajería y Bandeja (1D)
+En el chat, el modo Orden envía la orden a Andrés, que la reparte con mensajes (orden, pregunta, resultado, observación); solo Andrés da órdenes. Cada orden es un hilo con tareas (pendiente, en curso, entregada, devuelta, bloqueada) que se ve en Conversaciones (solo lectura). La Bandeja reúne resultados, preguntas de los agentes y avisos. Frenos: máximo de mensajes por hilo y de pasos encadenados (en Ajustes), 2 devoluciones por tarea, tope mensual antes de cada llamada, detección de bucles y el botón Parar todo, que corta al instante hasta pulsar Reanudar.
 
 ## Datos
 La base de datos se crea en `%APPDATA%\StarlightersApp\starlighters.db` (se cambia con `STARLIGHTERS_DATA_DIR`). Nada se guarda en este repositorio.

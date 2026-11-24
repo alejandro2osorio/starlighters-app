@@ -23,6 +23,29 @@ export function definicionConectores(nombre: string) {
 );`;
 }
 
+/**
+ * Estados de una tarea. 1D usa pendiente, en_curso, entregada, devuelta y bloqueada;
+ * esperando_aprobacion y hecha quedan para la 1E (aprobaciones).
+ */
+export const ESTADOS_TAREA = ["pendiente", "en_curso", "entregada", "devuelta", "bloqueada", "esperando_aprobacion", "hecha"] as const;
+
+/**
+ * Definición de `tareas`; la usa también la migración de la 1D.
+ * Un hilo es una orden del dueño: la tarea raíz tiene hilo_id = su propio id y las
+ * tareas que Andrés reparte apuntan a ella. ordenante_id NULL = la ordenó el dueño.
+ */
+export function definicionTareas(nombre: string) {
+  return `CREATE TABLE IF NOT EXISTS ${nombre} (
+  id INTEGER PRIMARY KEY, video_id INTEGER REFERENCES videos(id),
+  agente_id INTEGER REFERENCES agentes(id), etapa TEXT NOT NULL,
+  estado TEXT NOT NULL DEFAULT 'pendiente'
+    CHECK (estado IN (${ESTADOS_TAREA.map((t) => `'${t}'`).join(",")})),
+  intentos INTEGER NOT NULL DEFAULT 0, costo REAL NOT NULL DEFAULT 0,
+  hilo_id INTEGER REFERENCES tareas(id), ordenante_id INTEGER REFERENCES agentes(id),
+  titulo TEXT, creado TEXT NOT NULL DEFAULT (datetime('now')), actualizado TEXT
+);`;
+}
+
 export const ESQUEMA = `
 CREATE TABLE IF NOT EXISTS canales (
   id INTEGER PRIMARY KEY, nombre TEXT NOT NULL, handle TEXT, nicho TEXT,
@@ -63,17 +86,14 @@ CREATE TABLE IF NOT EXISTS videos (
   costo_acumulado REAL NOT NULL DEFAULT 0, estado TEXT NOT NULL DEFAULT 'en_curso',
   creado ${ahora}
 );
-CREATE TABLE IF NOT EXISTS tareas (
-  id INTEGER PRIMARY KEY, video_id INTEGER REFERENCES videos(id),
-  agente_id INTEGER REFERENCES agentes(id), etapa TEXT NOT NULL,
-  estado TEXT NOT NULL DEFAULT 'pendiente'
-    CHECK (estado IN ('pendiente','en_curso','esperando_aprobacion','bloqueada','hecha')),
-  intentos INTEGER NOT NULL DEFAULT 0, costo REAL NOT NULL DEFAULT 0
-);
+${definicionTareas("tareas")}
 CREATE TABLE IF NOT EXISTS mensajes (
   id INTEGER PRIMARY KEY, de TEXT NOT NULL, para TEXT NOT NULL,
   tipo TEXT NOT NULL CHECK (tipo IN ('orden','resultado','pregunta','observacion')),
-  tarea_id INTEGER REFERENCES tareas(id), contenido TEXT NOT NULL, fecha ${ahora}
+  tarea_id INTEGER REFERENCES tareas(id), contenido TEXT NOT NULL, fecha ${ahora},
+  de_id INTEGER REFERENCES agentes(id), para_id INTEGER REFERENCES agentes(id),
+  salida_id INTEGER REFERENCES salidas(id), costo REAL NOT NULL DEFAULT 0,
+  leido INTEGER NOT NULL DEFAULT 0, aviso TEXT
 );
 CREATE TABLE IF NOT EXISTS chats (
   id INTEGER PRIMARY KEY, agente_id INTEGER NOT NULL REFERENCES agentes(id),
@@ -87,7 +107,8 @@ CREATE TABLE IF NOT EXISTS salidas (
   titulo TEXT NOT NULL, contenido TEXT, ruta_medio TEXT, version INTEGER NOT NULL DEFAULT 1,
   estado TEXT NOT NULL DEFAULT 'borrador'
     CHECK (estado IN ('borrador','aprobada','descartada','descargada')),
-  creado ${ahora}
+  creado ${ahora},
+  tarea_id INTEGER REFERENCES tareas(id), agente_id INTEGER REFERENCES agentes(id)
 );
 CREATE TABLE IF NOT EXISTS aprobaciones (
   id INTEGER PRIMARY KEY, punto TEXT, salida_id INTEGER REFERENCES salidas(id),
@@ -99,7 +120,8 @@ CREATE TABLE IF NOT EXISTS gastos (
   agente_id INTEGER REFERENCES agentes(id), video_id INTEGER REFERENCES videos(id),
   estimado REAL NOT NULL DEFAULT 0, real REAL, fecha ${ahora},
   chat_id INTEGER REFERENCES chats(id), concepto TEXT,
-  duracion_ms INTEGER, resultado TEXT, detalle TEXT
+  duracion_ms INTEGER, resultado TEXT, detalle TEXT,
+  tarea_id INTEGER REFERENCES tareas(id)
 );
 CREATE TABLE IF NOT EXISTS ajustes (
   clave TEXT PRIMARY KEY, valor TEXT NOT NULL
@@ -128,4 +150,14 @@ export const COLUMNAS_1B: [tabla: string, columna: string, definicion: string][]
   ["gastos", "duracion_ms", "INTEGER"],
   ["gastos", "resultado", "TEXT"],
   ["gastos", "detalle", "TEXT"],
+  // 1D: mensajería entre agentes y Bandeja. Los mensajes «para» = 'dueño' forman la Bandeja.
+  ["mensajes", "de_id", "INTEGER REFERENCES agentes(id)"],
+  ["mensajes", "para_id", "INTEGER REFERENCES agentes(id)"],
+  ["mensajes", "salida_id", "INTEGER REFERENCES salidas(id)"],
+  ["mensajes", "costo", "REAL NOT NULL DEFAULT 0"],
+  ["mensajes", "leido", "INTEGER NOT NULL DEFAULT 0"],
+  ["mensajes", "aviso", "TEXT"],
+  ["salidas", "tarea_id", "INTEGER REFERENCES tareas(id)"],
+  ["salidas", "agente_id", "INTEGER REFERENCES agentes(id)"],
+  ["gastos", "tarea_id", "INTEGER REFERENCES tareas(id)"],
 ];

@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { costoDe } from "./precios.js";
-import { ErrorMotor, type PeticionLLM, type ProveedorLLM, type RespuestaLLM } from "./proveedor.js";
+import { ErrorDetenido, ErrorMotor, type PeticionLLM, type ProveedorLLM, type RespuestaLLM } from "./proveedor.js";
 
 /** Motor principal: API de Anthropic con la clave del dueño. */
 export class ProveedorAnthropicApi implements ProveedorLLM {
@@ -24,8 +24,9 @@ export class ProveedorAnthropicApi implements ProveedorLLM {
           effort: "low",
           ...(p.esquemaJson ? { format: { type: "json_schema" as const, schema: p.esquemaJson } } : {}),
         },
-      });
+      }, { signal: p.señal });
     } catch (e) {
+      if (p.señal?.aborted || e instanceof Anthropic.APIUserAbortError) throw new ErrorDetenido();
       throw traducirError(e);
     }
     if (r.stop_reason === "refusal") throw new ErrorMotor("Claude rechazó responder a esta petición.", 422);

@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { carpetaDeDatos } from "./datos.js";
-import { COLUMNAS_1B, definicionConectores, ESQUEMA } from "./esquema.js";
+import { COLUMNAS_1B, definicionConectores, definicionTareas, ESQUEMA } from "./esquema.js";
 
 /**
  * 1C: `conectores` gana `clave`, `config`, los tipos «montaje» y «subtitulos» y el
@@ -28,6 +28,31 @@ function migrarConectores1C(db: DatabaseSync) {
   }
 }
 
+/**
+ * 1D: `tareas` gana los estados entregada y devuelta y las columnas del hilo.
+ * Mismo método que en la 1C: se reconstruye la tabla conservando sus filas.
+ */
+function migrarTareas1D(db: DatabaseSync) {
+  const fila = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='tareas'").get() as { sql: string } | undefined;
+  if (!fila || fila.sql.includes("'entregada'")) return;
+  db.exec("PRAGMA foreign_keys = OFF");
+  db.exec("BEGIN");
+  try {
+    db.exec(definicionTareas("tareas_1d"));
+    db.exec(`INSERT INTO tareas_1d (id, video_id, agente_id, etapa, estado, intentos, costo)
+      SELECT id, video_id, agente_id, etapa, estado, intentos, costo FROM tareas`);
+    db.exec("DROP TABLE tareas");
+    db.exec("ALTER TABLE tareas_1d RENAME TO tareas");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_tareas_video ON tareas(video_id)");
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
+  }
+}
+
 export function abrirBaseDeDatos(archivo = join(carpetaDeDatos(), "starlighters.db")) {
   const db = new DatabaseSync(archivo);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
@@ -39,10 +64,13 @@ export function abrirBaseDeDatos(archivo = join(carpetaDeDatos(), "starlighters.
 /** Pone al día una base creada con una versión anterior. */
 function migrar(db: DatabaseSync) {
   migrarConectores1C(db);
+  migrarTareas1D(db);
   for (const [tabla, columna, definicion] of COLUMNAS_1B) {
     const cols = db.prepare(`PRAGMA table_info(${tabla})`).all() as { name: string }[];
     if (!cols.some((c) => c.name === columna)) {
       db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${columna} ${definicion}`);
     }
   }
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_tareas_hilo ON tareas(hilo_id);
+    CREATE INDEX IF NOT EXISTS idx_mensajes_para ON mensajes(para, leido);`);
 }

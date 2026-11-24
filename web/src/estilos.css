@@ -17,6 +17,8 @@ label.casilla { flex-direction: row; align-items: center; gap: 6px; }
 .superior { grid-area: sup; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--borde); }
 .superior .espacio, .fila .espacio { flex: 1; }
 .superior .parar { background: #c62828; color: #fff; border: 0; padding: 6px 10px; border-radius: 6px; }
+.superior .reanudar { background: #2e7d32; color: #fff; border: 0; padding: 6px 10px; border-radius: 6px; }
+.con-aviso { background: #3554d133; border-color: #3554d1; font-weight: 600; }
 .gasto.ambar { background: #f9a82533; border-color: #f9a825; }
 .gasto.rojo { background: #c6282833; border-color: #c62828; }
 .contenido { grid-area: con; padding: 16px; overflow: auto; }
@@ -61,3 +63,28 @@ label.casilla { flex-direction: row; align-items: center; gap: 6px; }
 .selector button.activa { background: #3554d1; color: #fff; }
 .conectores { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; max-width: 1000px; }
 .conectores ol { margin: 4px 0; padding-left: 20px; font-size: .9rem; }
+
+.etiqueta.entregada, .etiqueta.hecha { background: #2e7d3233; }
+.etiqueta.bloqueada { background: #c6282833; }
+.etiqueta.devuelta, .etiqueta.esperando_aprobacion { background: #f9a82533; }
+.etiqueta.en_curso { background: #3554d133; }
+
+.lista-bandeja { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; max-width: 1000px; }
+.elemento { border: 1px solid var(--borde); border-radius: 8px; padding: 6px 10px; }
+.elemento.sin-leer { border-color: #3554d1; }
+.elemento.es-aviso { border-left: 4px solid #b26a00; }
+.elemento .cabecera { margin: 0; cursor: pointer; flex-wrap: nowrap; }
+.resumen-linea { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.punto { width: 8px; height: 8px; border-radius: 50%; background: #3554d1; flex: none; }
+.detalle { padding: 4px 0; }
+.texto { white-space: pre-wrap; margin: 6px 0; }
+
+.dos-columnas { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
+.hilos ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.hilos button { width: 100%; text-align: left; }
+.hilos button.activa { background: #8883; }
+.hilo h3 { margin: 0 0 8px; }
+.registro { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.registro li { border-left: 3px solid var(--borde); padding: 2px 10px; }
+.registro li.es-aviso { border-left-color: #b26a00; }
+.registro .meta { font-size: .85rem; }
