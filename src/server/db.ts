@@ -1,7 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { carpetaDeDatos } from "./datos.js";
-import { COLUMNAS_1B, definicionConectores, definicionTareas, ESQUEMA } from "./esquema.js";
+import {
+  AUDITORIA_APROBACIONES, COLUMNAS_1B, definicionAprobaciones, definicionConectores, definicionTareas, ESQUEMA,
+} from "./esquema.js";
 
 /**
  * 1C: `conectores` gana `clave`, `config`, los tipos «montaje» y «subtitulos» y el
@@ -53,6 +55,30 @@ function migrarTareas1D(db: DatabaseSync) {
   }
 }
 
+/**
+ * 1E: `aprobaciones` gana las decisiones pendiente/pausada/reanudada/cancelada y las columnas
+ * de la solicitud. Se reconstruye conservando sus filas; después quedan los disparadores sin edición.
+ */
+function migrarAprobaciones1E(db: DatabaseSync) {
+  const fila = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='aprobaciones'").get() as { sql: string } | undefined;
+  if (!fila || fila.sql.includes("'pendiente'")) return;
+  db.exec("PRAGMA foreign_keys = OFF");
+  db.exec("BEGIN");
+  try {
+    db.exec(definicionAprobaciones("aprobaciones_1e"));
+    db.exec(`INSERT INTO aprobaciones_1e (id, punto, salida_id, decision, nota, fecha)
+      SELECT id, punto, salida_id, decision, nota, fecha FROM aprobaciones`);
+    db.exec("DROP TABLE aprobaciones");
+    db.exec("ALTER TABLE aprobaciones_1e RENAME TO aprobaciones");
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
+  }
+}
+
 export function abrirBaseDeDatos(archivo = join(carpetaDeDatos(), "starlighters.db")) {
   const db = new DatabaseSync(archivo);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
@@ -65,6 +91,9 @@ export function abrirBaseDeDatos(archivo = join(carpetaDeDatos(), "starlighters.
 function migrar(db: DatabaseSync) {
   migrarConectores1C(db);
   migrarTareas1D(db);
+  migrarAprobaciones1E(db);
+  db.exec(AUDITORIA_APROBACIONES);
+  db.exec("CREATE INDEX IF NOT EXISTS idx_aprobaciones_solicitud ON aprobaciones(solicitud_id)");
   for (const [tabla, columna, definicion] of COLUMNAS_1B) {
     const cols = db.prepare(`PRAGMA table_info(${tabla})`).all() as { name: string }[];
     if (!cols.some((c) => c.name === columna)) {

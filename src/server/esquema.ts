@@ -46,6 +46,35 @@ export function definicionTareas(nombre: string) {
 );`;
 }
 
+/**
+ * 1E: decisiones en `aprobaciones`. Es un registro que solo crece (sin edición):
+ * - Una fila «pendiente» es una solicitud: qué se aprueba (punto del flujo o uso de un conector),
+ *   quién lo pide, el costo hasta ese momento y la salida que se previsualiza.
+ * - Cada decisión del dueño es una fila nueva que apunta a su solicitud (solicitud_id).
+ *   «devuelta» = rechazada con comentario. «cancelada» = Parar todo o video cancelado.
+ */
+export const DECISIONES = ["pendiente", "aprobada", "devuelta", "pausada", "reanudada", "cancelada"] as const;
+
+export function definicionAprobaciones(nombre: string) {
+  return `CREATE TABLE IF NOT EXISTS ${nombre} (
+  id INTEGER PRIMARY KEY, punto TEXT, salida_id INTEGER REFERENCES salidas(id),
+  decision TEXT NOT NULL CHECK (decision IN (${DECISIONES.map((d) => `'${d}'`).join(",")})),
+  nota TEXT, fecha TEXT NOT NULL DEFAULT (datetime('now')),
+  solicitud_id INTEGER REFERENCES ${nombre}(id),
+  tipo TEXT NOT NULL DEFAULT 'punto' CHECK (tipo IN ('punto','conector')),
+  video_id INTEGER REFERENCES videos(id), tarea_id INTEGER REFERENCES tareas(id),
+  agente_id INTEGER REFERENCES agentes(id), conector_id INTEGER REFERENCES conectores(id),
+  costo REAL NOT NULL DEFAULT 0, detalle TEXT
+);`;
+}
+
+/** Sin edición: las filas de `aprobaciones` no se cambian ni se borran. */
+export const AUDITORIA_APROBACIONES = `
+CREATE TRIGGER IF NOT EXISTS aprobaciones_sin_cambios BEFORE UPDATE ON aprobaciones
+BEGIN SELECT RAISE(ABORT, 'El registro de aprobaciones no se edita.'); END;
+CREATE TRIGGER IF NOT EXISTS aprobaciones_sin_borrar BEFORE DELETE ON aprobaciones
+BEGIN SELECT RAISE(ABORT, 'El registro de aprobaciones no se borra.'); END;`;
+
 export const ESQUEMA = `
 CREATE TABLE IF NOT EXISTS canales (
   id INTEGER PRIMARY KEY, nombre TEXT NOT NULL, handle TEXT, nicho TEXT,
@@ -108,13 +137,10 @@ CREATE TABLE IF NOT EXISTS salidas (
   estado TEXT NOT NULL DEFAULT 'borrador'
     CHECK (estado IN ('borrador','aprobada','descartada','descargada')),
   creado ${ahora},
-  tarea_id INTEGER REFERENCES tareas(id), agente_id INTEGER REFERENCES agentes(id)
+  tarea_id INTEGER REFERENCES tareas(id), agente_id INTEGER REFERENCES agentes(id),
+  ruta_descarga TEXT
 );
-CREATE TABLE IF NOT EXISTS aprobaciones (
-  id INTEGER PRIMARY KEY, punto TEXT, salida_id INTEGER REFERENCES salidas(id),
-  decision TEXT NOT NULL CHECK (decision IN ('aprobada','devuelta')),
-  nota TEXT, fecha ${ahora}
-);
+${definicionAprobaciones("aprobaciones")}
 CREATE TABLE IF NOT EXISTS gastos (
   id INTEGER PRIMARY KEY, conector_id INTEGER REFERENCES conectores(id),
   agente_id INTEGER REFERENCES agentes(id), video_id INTEGER REFERENCES videos(id),
@@ -160,4 +186,6 @@ export const COLUMNAS_1B: [tabla: string, columna: string, definicion: string][]
   ["salidas", "tarea_id", "INTEGER REFERENCES tareas(id)"],
   ["salidas", "agente_id", "INTEGER REFERENCES agentes(id)"],
   ["gastos", "tarea_id", "INTEGER REFERENCES tareas(id)"],
+  // 1E: archivo creado al pulsar Descargar (dentro de la carpeta de salidas).
+  ["salidas", "ruta_descarga", "TEXT"],
 ];

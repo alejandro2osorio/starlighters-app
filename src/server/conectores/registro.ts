@@ -1,7 +1,9 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { carpetaDeSalidas } from "../ajustes.js";
+import { carpetaDeSalidas, leerAjustes } from "../ajustes.js";
+import { crearSolicitud, estadoSolicitud, type Solicitud } from "../aprobaciones.js";
+import { ErrorDetenido } from "../llm/proveedor.js";
 import { ColaPesada, type TareaPesada } from "./cola.js";
 import { ffmpeg } from "./ffmpeg.js";
 import { bancoImagenes, sdLocal, vozNube, youtube } from "./futuros.js";
@@ -15,6 +17,10 @@ export const definicion = (clave: string) => CATALOGO.find((d) => d.clave === cl
 export interface FilaConector {
   id: number; clave: string; nombre: string; tipo: string; estado: "desactivado" | "activado";
   uso_comercial: string; costo_mes: number; respaldo_id: number | null; config: string;
+}
+
+export interface UsoConector {
+  clave: string; orden: OrdenGenerica | "probar"; entrada?: Record<string, unknown>; agenteId: number | null;
 }
 
 export class ErrorConector extends Error {
@@ -62,6 +68,9 @@ export function recalcularSinHerramienta(db: DatabaseSync) {
 /** Servicio de conectores: detección (con caché), activación, permisos y uso a través de la cola. */
 export class Conectores {
   readonly cola = new ColaPesada();
+  /** Usos aprobados por el dueño en este instante (ejecutarAprobado → usar). */
+  private autorizados = new Set<UsoConector>();
+  private ejecutadas = new Set<number>();
   private cache = new Map<string, { config: string; det: Deteccion }>();
 
   constructor(private db: DatabaseSync, private catalogo: DefinicionConector[] = CATALOGO) {
@@ -176,8 +185,63 @@ export class Conectores {
    * Usa un conector: comprueba permisos, pasa por la cola (una tarea pesada a la vez)
    * y registra en `gastos` la duración y el resultado. Los conectores locales cuestan 0.
    */
-  usar(op: { clave: string; orden: OrdenGenerica | "probar"; entrada?: Record<string, unknown>; agenteId: number | null }): TareaPesada {
+  usar(op: UsoConector): TareaPesada {
     const { d, f } = this.comprobarUso(op.clave, op.agenteId);
+    // 1E: «Exige aprobación» se aplica aquí, en la única puerta: un agente no puede saltársela.
+    if (op.agenteId !== null && this.exigeAprobacion(f.id, op.agenteId) && !this.autorizados.delete(op)) {
+      throw new ErrorConector(`El uso de ${d.nombre} por este agente exige tu aprobación. Pídelo con solicitarUso.`, 403);
+    }
+    return this.encolar(op, d, f);
+  }
+
+  private exigeAprobacion(conectorId: number, agenteId: number) {
+    const p = this.db.prepare("SELECT exige_aprobacion FROM permisos WHERE agente_id = ? AND conector_id = ?").get(agenteId, conectorId) as
+      | { exige_aprobacion: number } | undefined;
+    return p?.exige_aprobacion !== 0;
+  }
+
+  /**
+   * Un agente pide usar un conector. Si su permiso exige aprobación, no se ejecuta: la tarea queda
+   * «esperando aprobación» y la solicitud llega a la Bandeja. Si no la exige, entra en la cola.
+   */
+  solicitarUso(op: UsoConector & { agenteId: number; tareaId?: number | null }):
+    | { estado: "en_cola"; tarea: TareaPesada } | { estado: "esperando_aprobacion"; aprobacion: number } {
+    if (leerAjustes(this.db).parado === "1") throw new ErrorDetenido("Todo está parado. Pulsa Reanudar en la barra superior.");
+    const { d, f } = this.comprobarUso(op.clave, op.agenteId);
+    if (op.orden !== "probar" && (!d.ejecutar || !d.ordenes.includes(op.orden))) {
+      throw new ErrorConector(`${d.nombre} no admite la orden «${op.orden}».`, 400);
+    }
+    if (!this.exigeAprobacion(f.id, op.agenteId)) return { estado: "en_cola", tarea: this.usar(op) };
+    const agente = (this.db.prepare("SELECT nombre FROM agentes WHERE id = ?").get(op.agenteId) as { nombre: string }).nombre;
+    const tarea = op.tareaId != null
+      ? this.db.prepare("SELECT video_id FROM tareas WHERE id = ?").get(op.tareaId) as { video_id: number | null } | undefined
+      : undefined;
+    const aprobacion = crearSolicitud(this.db, {
+      tipo: "conector", punto: `${d.nombre}: ${op.orden}`, tareaId: op.tareaId ?? null, videoId: tarea?.video_id ?? null,
+      agenteId: op.agenteId, conectorId: f.id, detalle: { clave: op.clave, orden: op.orden, entrada: op.entrada ?? {} },
+      aviso: `${agente} pide usar ${d.nombre} (${op.orden}). Su permiso exige tu aprobación; la tarea espera hasta que decidas.`,
+    });
+    return { estado: "esperando_aprobacion", aprobacion };
+  }
+
+  /** Ejecuta el uso de una solicitud que el dueño aprobó (lo llama el flujo, una sola vez por solicitud). */
+  ejecutarAprobado(s: Solicitud): TareaPesada {
+    if (s.tipo !== "conector" || estadoSolicitud(this.db, s.id) !== "aprobada") {
+      throw new ErrorConector("Ese uso del conector no está aprobado por el dueño.", 403);
+    }
+    if (this.ejecutadas.has(s.id)) throw new ErrorConector("Ese uso aprobado ya se ejecutó.");
+    this.ejecutadas.add(s.id);
+    const det = JSON.parse(s.detalle ?? "{}") as { clave: string; orden: OrdenGenerica; entrada: Record<string, unknown> };
+    const op: UsoConector = { clave: det.clave, orden: det.orden, entrada: det.entrada, agenteId: s.agente_id };
+    this.autorizados.add(op);
+    try {
+      return this.usar(op);
+    } finally {
+      this.autorizados.delete(op);
+    }
+  }
+
+  private encolar(op: UsoConector, d: DefinicionConector, f: FilaConector): TareaPesada {
     if (op.orden !== "probar" && (!d.ejecutar || !d.ordenes.includes(op.orden))) {
       throw new ErrorConector(`${d.nombre} no admite la orden «${op.orden}».`, 400);
     }

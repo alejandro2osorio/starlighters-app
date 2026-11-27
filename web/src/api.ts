@@ -33,7 +33,38 @@ export interface Ajustes {
   max_mensajes_tarea: string; max_pasos: string; parado: string;
 }
 
-export interface EstadoApp { parado: boolean; turnos_en_cola: number; trabajando: string | null; bandeja_sin_leer: number }
+export interface EstadoApp {
+  parado: boolean; turnos_en_cola: number; trabajando: string | null; bandeja_sin_leer: number; aprobaciones_pendientes: number;
+}
+
+/** 1E: solicitud de aprobación tal como la lista el servidor. */
+export interface Solicitud {
+  id: number; tipo: "punto" | "conector"; punto: string; punto_nombre: string; fecha: string; estado: string;
+  nota: string | null; fecha_decision: string | null; pide: string | null; autor: string | null; conector: string | null;
+  video_id: number | null; video_tema: string | null; hilo_id: number | null; costo: number; costo_actual: number; detalle: string | null;
+  salida_id: number | null; salida_titulo: string | null; salida_tipo: string | null; salida_contenido: string | null;
+  salida_version: number | null; devoluciones: number | null; max_devoluciones: number;
+}
+
+export interface Salida {
+  id: number; tipo: "texto" | "imagen" | "audio" | "video" | "informe"; titulo: string; contenido: string | null;
+  ruta_medio: string | null; version: number; estado: string; creado: string; ruta_descarga: string | null;
+  agente: string | null; video_tema: string | null; hilo_id: number | null; etapa: string | null; espera_aprobacion: boolean;
+}
+
+export interface Video {
+  id: number; tema: string; canal: string; etapa_actual: string; estado: string; costo: number; creado: string;
+  etapas: { clave: string; nombre: string; estado: string; hilo?: number | null }[];
+}
+
+export const ESTADOS_SALIDA: Record<string, string> = { borrador: "Borrador", aprobada: "Aprobada", descartada: "Descartada", descargada: "Descargada" };
+export const ESTADOS_SOLICITUD: Record<string, string> = {
+  pendiente: "Pendiente", reanudada: "Pendiente", pausada: "Pausada", aprobada: "Aprobada", devuelta: "Rechazada", cancelada: "Cancelada",
+};
+export const ESTADOS_VIDEO: Record<string, string> = {
+  en_curso: "En curso", esperando_aprobacion: "Esperando aprobación", pausado: "Pausado", detenido: "Detenido",
+  cancelado: "Cancelado", publicacion_aprobada: "Publicación aprobada (sin subir)",
+};
 
 export interface ElementoBandeja {
   id: number; de: string; tipo: TipoMensaje; contenido: string; fecha: string; leido: number; aviso: string | null; costo: number;

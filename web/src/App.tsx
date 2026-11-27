@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, usd, type EstadoApp, type ResumenAgente } from "./api";
 import { AjustesPantalla } from "./pantallas/AjustesPantalla";
 import { Agentes } from "./pantallas/Agentes";
-import { Bandeja } from "./pantallas/Bandeja";
+import { Bandeja, type SeccionBandeja } from "./pantallas/Bandeja";
+import { Produccion } from "./pantallas/Produccion";
 import { Conversaciones } from "./pantallas/Conversaciones";
 import { Chat } from "./pantallas/Chat";
 import { Conectores } from "./pantallas/Conectores";
@@ -24,6 +25,7 @@ export function App() {
   /** Sube cada vez que cambia algo en la mensajería, para que Bandeja y Conversaciones se recarguen. */
   const [version, setVersion] = useState(0);
   const [hiloElegido, setHiloElegido] = useState<number | null>(null);
+  const [seccion, setSeccion] = useState<SeccionBandeja>("mensajes");
   const firma = useRef("");
 
   const refrescar = useCallback(() => {
@@ -38,7 +40,7 @@ export function App() {
     const t = setInterval(() => {
       api<EstadoApp>("/estado").then((e) => {
         setEstado(e);
-        const f = `${e.turnos_en_cola}|${e.trabajando}|${e.bandeja_sin_leer}|${e.parado}`;
+        const f = `${e.turnos_en_cola}|${e.trabajando}|${e.bandeja_sin_leer}|${e.parado}|${e.aprobaciones_pendientes}`;
         if (f !== firma.current) {
           firma.current = f;
           setVersion((v) => v + 1);
@@ -54,6 +56,7 @@ export function App() {
     refrescar(); setVersion((v) => v + 1);
   };
   const abrirHilo = (id: number) => { setHiloElegido(id); setPantalla("Conversaciones"); };
+  const verAprobaciones = () => { setSeccion("aprobaciones"); setPantalla("Bandeja"); };
 
   const abrirChat = (a: ResumenAgente) => { setAgenteChat(a.id); setChatAbierto(true); };
   const proporcion = gasto && gasto.tope > 0 ? gasto.mes / gasto.tope : 0;
@@ -72,7 +75,9 @@ export function App() {
         <button className={`gasto ${colorGasto}`} onClick={() => setPantalla("Gastos")}>
           Gasto del mes: {gasto ? `${usd(gasto.mes)} / ${usd(gasto.tope)}` : "…"}
         </button>
-        <button>Aprobaciones pendientes (0)</button>
+        <button className={estado?.aprobaciones_pendientes ? "con-aviso" : ""} onClick={verAprobaciones}>
+          Aprobaciones pendientes ({estado?.aprobaciones_pendientes ?? 0})
+        </button>
         <button className={estado?.bandeja_sin_leer ? "con-aviso" : ""} onClick={() => setPantalla("Bandeja")}>
           Bandeja ({estado?.bandeja_sin_leer ?? 0})
         </button>
@@ -88,7 +93,9 @@ export function App() {
         <h2>{pantalla}</h2>
         {pantalla === "Agentes" ? <Agentes abrirChat={abrirChat} alCambiar={refrescar} />
           : pantalla === "Conectores" ? <Conectores />
-          : pantalla === "Bandeja" ? <Bandeja alCambiar={refrescar} version={version} abrirHilo={abrirHilo} />
+          : pantalla === "Bandeja" ? <Bandeja alCambiar={refrescar} version={version} abrirHilo={abrirHilo}
+              seccion={seccion} setSeccion={setSeccion} pendientes={estado?.aprobaciones_pendientes ?? 0} />
+          : pantalla === "Producción" ? <Produccion version={version} alCambiar={refrescar} abrirHilo={abrirHilo} verAprobaciones={verAprobaciones} />
           : pantalla === "Conversaciones" ? <Conversaciones version={version} hiloInicial={hiloElegido} />
           : pantalla === "Gastos" ? <Gastos alCambiar={refrescar} />
           : pantalla === "Ajustes" ? <AjustesPantalla alCambiar={refrescar} />
