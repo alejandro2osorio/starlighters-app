@@ -1,8 +1,11 @@
 import Fastify, { type FastifyReply } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { createReadStream, existsSync } from "node:fs";
+import { extname, resolve } from "node:path";
+import { contarPendientes, leerSolicitud, listarSolicitudes } from "./aprobaciones.js";
+import { DUEÑO_DECIDE, Flujo, type Accion } from "./flujo.js";
+import { borrarArchivos, dentroDeSalidas, descargar, descartar, leerSalida, listarSalidas } from "./salidas.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
   actualizarAgente, CAMPOS_EDITABLES, chatear, crearAgente, leerAgente, lineasDe, listarAgentes, validarAgente,
@@ -42,6 +45,9 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
   const conectores = deps.conectores ?? new Conectores(db);
   const mensajeria = new Mensajeria(db, motor);
   app.decorate("mensajeria", mensajeria);
+  const flujo = new Flujo(db, mensajeria, conectores);
+  app.decorate("flujo", flujo);
+  app.decorate("conectores", conectores);
   const preparaciones = new Map<string, { creado: number; borradores: Borrador[] }>();
 
   app.setErrorHandler((err: Error & { estado?: number; statusCode?: number }, _req, reply) => {
@@ -259,7 +265,8 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
   });
 
   app.post("/api/parar", async () => {
-    const r = mensajeria.parar();
+    // 1E: también cancela lo que esperaba aprobación y lo avisa en la Bandeja.
+    const r = flujo.parar();
     let pesadas = 0;
     for (const t of conectores.cola.listar()) {
       if ((t.estado === "en_curso" || t.estado === "en_espera") && conectores.cola.cancelar(t.id)) pesadas++;
@@ -272,7 +279,61 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
   app.get("/api/estado", async () => ({
     ...mensajeria.estadoActual(),
     bandeja_sin_leer: (db.prepare("SELECT COUNT(*) AS n FROM mensajes WHERE para = ? AND leido = 0").get(DUEÑO) as { n: number }).n,
+    aprobaciones_pendientes: contarPendientes(db),
   }));
+
+  // ---- Flujo y aprobaciones (1E) ----
+  app.get("/api/videos", async () => flujo.listarVideos());
+
+  app.post("/api/videos", async (req, reply) => {
+    const b = (req.body ?? {}) as { tema?: unknown; canal?: unknown };
+    const tema = String(b.tema ?? "").trim();
+    const canal = String(b.canal ?? "").trim();
+    if (!tema) return fallo(reply, 400, "Escribe el tema del video.");
+    if (!canal) return fallo(reply, 400, "Escribe el canal.");
+    if (tema.length > 500 || canal.length > 120) return fallo(reply, 400, "El tema o el canal son demasiado largos.");
+    motor(); // Falla aquí, antes de crear el video, si falta la clave.
+    return reply.status(202).send(flujo.nuevoVideo(tema, canal));
+  });
+
+  app.post("/api/videos/:id/retomar", async (req, reply) => {
+    motor();
+    return reply.status(202).send(flujo.retomar(idDe(req.params)));
+  });
+
+  app.post("/api/videos/:id/cancelar", async (req) => flujo.cancelarVideo(idDe(req.params)));
+
+  app.get("/api/aprobaciones", async (req) =>
+    listarSolicitudes(db, (req.query as { cual?: string }).cual === "historial" ? "historial" : "abiertas"));
+
+  const ACCIONES: Accion[] = ["aprobar", "rechazar", "pausar", "reanudar"];
+  app.post("/api/aprobaciones/:id/:accion", async (req, reply) => {
+    const accion = (req.params as { accion: string }).accion as Accion;
+    if (!ACCIONES.includes(accion)) return fallo(reply, 404, "Acción no válida.");
+    const nota = String((req.body as { nota?: unknown } | null)?.nota ?? "").trim() || null;
+    if (nota && nota.length > 4000) return fallo(reply, 400, "El comentario es demasiado largo (máximo 4000 caracteres).");
+    const s = leerSolicitud(db, idDe(req.params));
+    // Si la decisión pone a trabajar a los agentes, el motor debe estar listo antes de decidir.
+    if (s.tipo === "punto" && (accion === "rechazar" || (accion === "aprobar" && s.punto !== "publicacion"))) motor();
+    // Esta ruta es la del dueño: nada del lado de los agentes llama aquí.
+    return flujo.decidir(s.id, accion, nota, DUEÑO_DECIDE);
+  });
+
+  // ---- Salidas: vista previa, Descargar y Descartar (1E) ----
+  app.get("/api/salidas", async (req) => listarSalidas(db, (req.query as { descartadas?: string }).descartadas === "1"));
+
+  app.get("/api/salidas/:id/medio", async (req, reply) => {
+    const s = leerSalida(db, idDe(req.params));
+    const ruta = dentroDeSalidas(db, s.ruta_medio);
+    if (!ruta || !existsSync(ruta)) return fallo(reply, 404, "Esta salida no tiene un archivo de medio.");
+    const tipos: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".mp4": "video/mp4" };
+    return reply.type(tipos[extname(ruta).toLowerCase()] ?? "application/octet-stream").send(createReadStream(ruta));
+  });
+
+  app.post("/api/salidas/:id/descargar", async (req) => descargar(db, idDe(req.params)));
+  app.post("/api/salidas/:id/descartar", async (req) => descartar(db, idDe(req.params)));
+  app.post("/api/salidas/:id/borrar-archivo", async (req) =>
+    borrarArchivos(db, idDe(req.params), (req.body as { confirmar?: unknown } | null)?.confirmar === true));
 
   // Bandeja: lo que necesita la atención del dueño.
   const FILTROS: Record<string, string> = {
@@ -280,6 +341,7 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
     resultados: "m.tipo = 'resultado' AND m.aviso IS NULL",
     preguntas: "m.tipo = 'pregunta'",
     avisos: "m.aviso IS NOT NULL",
+    aprobaciones: "m.aviso IN ('aprobacion','decision','aprobacion_cancelada','publicacion')",
   };
 
   app.get("/api/bandeja", async (req, reply) => {
@@ -369,5 +431,9 @@ declare module "fastify" {
   interface FastifyInstance {
     /** Cola de turnos entre agentes; las pruebas esperan a que se vacíe. */
     mensajeria: Mensajeria;
+    /** Flujo de videos y aprobaciones (1E). */
+    flujo: Flujo;
+    /** Catálogo de conectores (las pruebas usan su puerta de aprobación). */
+    conectores: Conectores;
   }
 }

@@ -57,8 +57,10 @@ export async function llamarConTope(db: DatabaseSync, motor: ProveedorLLM, l: Ll
   }
 
   const gastoId = Number(
-    db.prepare("INSERT INTO gastos (agente_id, concepto, estimado, tarea_id) VALUES (?, ?, ?, ?)")
-      .run(l.agenteId, l.concepto, maximo, l.tareaId ?? null).lastInsertRowid,
+    // 1E: el gasto cuenta también para el video de la tarea (costo hasta ahora en cada aprobación).
+    db.prepare(`INSERT INTO gastos (agente_id, concepto, estimado, tarea_id, video_id)
+      VALUES (?, ?, ?, ?, (SELECT video_id FROM tareas WHERE id = ?))`)
+      .run(l.agenteId, l.concepto, maximo, l.tareaId ?? null, l.tareaId ?? null).lastInsertRowid,
   );
   try {
     const r = await motor.responder(peticion);
@@ -74,6 +76,12 @@ export async function llamarConTope(db: DatabaseSync, motor: ProveedorLLM, l: Ll
     }
     throw e;
   }
+}
+
+/** Costo acumulado de un video (real o, si la llamada sigue en curso, su estimado). */
+export function gastoDelVideo(db: DatabaseSync, videoId: number): number {
+  return Number((db.prepare("SELECT COALESCE(SUM(COALESCE(real, estimado)), 0) AS t FROM gastos WHERE video_id = ?")
+    .get(videoId) as { t: number }).t);
 }
 
 export function usd(n: number): string {

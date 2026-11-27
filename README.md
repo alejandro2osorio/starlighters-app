@@ -1,6 +1,6 @@
 # Starlighters App
 
-Dashboard local de Starlighters Studios. Hecho: 1A (servidor, base de datos, interfaz base), 1B (agentes, chat, motor Claude con tope), 1C (conectores) y 1D (mensajería entre agentes y Bandeja).
+Dashboard local de Starlighters Studios. Hecho: 1A (servidor, base de datos, interfaz base), 1B (agentes, chat, motor Claude con tope), 1C (conectores), 1D (mensajería entre agentes y Bandeja) y 1E (flujo, aprobaciones y salidas).
 Especificación: `starlighters_studios/Starlighters Studios – Especificación Fase 1 y arquitectura del Dashboard.md`. Reglas de construcción: `CLAUDE.md`.
 
 ## Requisitos
@@ -21,6 +21,9 @@ FFmpeg (montaje y render, NVENC si funciona), Piper (voz local) y Whisper (subt�
 
 ## Mensajería y Bandeja (1D)
 En el chat, el modo Orden envía la orden a Andrés, que la reparte con mensajes (orden, pregunta, resultado, observación); solo Andrés da órdenes. Cada orden es un hilo con tareas (pendiente, en curso, entregada, devuelta, bloqueada) que se ve en Conversaciones (solo lectura). La Bandeja reúne resultados, preguntas de los agentes y avisos. Frenos: máximo de mensajes por hilo y de pasos encadenados (en Ajustes), 2 devoluciones por tarea, tope mensual antes de cada llamada, detección de bucles y el botón Parar todo, que corta al instante hasta pulsar Reanudar.
+
+## Flujo y aprobaciones (1E)
+En Producción, **Nuevo video** (tema y canal) arranca la etapa 1. Cada etapa (plan, guion, muestra de voz, video final, publicación) termina en una aprobación del dueño y la siguiente no arranca sin ella; ningún agente puede aprobar. En Bandeja → Aprobaciones se ve qué se aprueba, quién lo pide, el costo hasta ahora y la vista previa: **Aprobar**, **Rechazar con comentario** (vuelve al agente; máximo 2 por etapa) o **Pausar**. El registro de aprobaciones no se edita ni se borra. Si un permiso tiene «Exige aprobación», el uso de ese conector espera tu decisión. Aprobar la publicación no sube nada: YouTube sigue desactivado. Parar todo cancela también lo pendiente; **Retomar** en Producción lo vuelve a pedir sin gastar. En Bandeja → Salidas, **Descargar** guarda el archivo en `<carpeta de salidas>\descargas` y **Descartar** no borra nada salvo que lo confirmes.
 
 ## Datos
 La base de datos se crea en `%APPDATA%\StarlightersApp\starlighters.db` (se cambia con `STARLIGHTERS_DATA_DIR`). Nada se guarda en este repositorio.

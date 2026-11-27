@@ -75,7 +75,8 @@ describe("activar, desactivar y permisos", () => {
     const id = Number(db.prepare("INSERT INTO agentes (nombre, cargo) VALUES ('Valentina', 'Edición')").run().lastInsertRowid);
     await con.activar("a");
     expect(() => con.usar({ clave: "a", orden: "montar_video", agenteId: id })).toThrow(/no tiene permiso/);
-    con.ponerPermiso("a", id, { permitido: true, tope: 0 });
+    // 1E: por defecto el permiso exige aprobación; aquí se marca sin ella.
+    con.ponerPermiso("a", id, { permitido: true, tope: 0, exige_aprobacion: false });
     expect(con.usar({ clave: "a", orden: "montar_video", agenteId: id }).estado).toBe("en_espera");
     await con.cola.vaciar();
     con.ponerPermiso("a", id, { permitido: false });

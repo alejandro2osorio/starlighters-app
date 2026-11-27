@@ -20,7 +20,22 @@ export const SISTEMA = "sistema";
 /** Claves de aviso en la Bandeja. */
 export type ClaveAviso =
   | "tope" | "tope_80" | "limite_mensajes" | "limite_pasos" | "bucle" | "devoluciones"
-  | "sin_avance" | "parado" | "error" | "reinicio" | "agente_inactivo";
+  | "sin_avance" | "parado" | "error" | "reinicio" | "agente_inactivo"
+  // 1E: aprobaciones del dueño.
+  | "aprobacion" | "decision" | "aprobacion_cancelada" | "publicacion";
+
+/** Deja un aviso del sistema en la Bandeja del dueño. */
+export function avisoBandeja(db: DatabaseSync, o: { tareaId: number | null; clave: ClaveAviso; texto: string; salidaId?: number | null }) {
+  return Number(db.prepare(
+    `INSERT INTO mensajes (de, para, tipo, tarea_id, contenido, salida_id, leido, aviso) VALUES (?, ?, 'observacion', ?, ?, ?, 0, ?)`,
+  ).run(SISTEMA, DUEÑO, o.tareaId, o.texto, o.salidaId ?? null, o.clave).lastInsertRowid);
+}
+
+/** Estados de la tarea raíz en los que el hilo ya no trabaja: entregado, esperando al dueño o aprobado. */
+const HILO_CERRADO = ["entregada", "esperando_aprobacion", "hecha"];
+
+/** Lo que la mensajería avisa al flujo: Andrés entregó una etapa de un video al dueño. */
+export type AlEntregarEtapa = (e: { hilo: FilaTarea; salidaId: number; agenteId: number }) => void;
 
 /** Máximo de devoluciones por tarea (sección 7 de la especificación). */
 export const MAX_DEVOLUCIONES = 2;
@@ -68,6 +83,7 @@ interface Turno { agenteId: number; tareaId: number; hiloId: number }
 export interface FilaTarea {
   id: number; hilo_id: number; agente_id: number | null; ordenante_id: number | null;
   estado: string; intentos: number; titulo: string | null; costo: number;
+  video_id: number | null; etapa: string;
 }
 
 export class ErrorMensajeria extends Error {
@@ -165,6 +181,8 @@ export class Mensajeria {
   private turnoActual: Turno | null = null;
   /** Hilos cortados por un freno o por Parar todo: sus turnos ya no corren. */
   private cortados = new Set<number>();
+  /** 1E: el flujo de videos escucha las entregas de etapa para pedir la aprobación del dueño. */
+  alEntregarEtapa: AlEntregarEtapa | null = null;
 
   constructor(private db: DatabaseSync, private motor: () => ProveedorLLM) {
     this.recuperar();
@@ -197,7 +215,7 @@ export class Mensajeria {
     if (this.cortados.has(t.hilo_id) || (raiz.estado !== "en_curso" && raiz.id !== t.id)) {
       throw new ErrorMensajeria("Ese hilo ya se cerró. Da una orden nueva.");
     }
-    if (raiz.estado === "entregada") throw new ErrorMensajeria("Ese hilo ya se entregó. Da una orden nueva.");
+    if (HILO_CERRADO.includes(raiz.estado)) throw new ErrorMensajeria("Ese hilo ya se entregó. Da una orden nueva.");
     const agente = leerAgente(this.db, m.de_id);
     if (!agente?.activo) throw new ErrorMensajeria(`${m.de} está desactivado.`);
 
@@ -208,6 +226,54 @@ export class Mensajeria {
     this.pasos.set(t.hilo_id, 0);
     this.encolar({ agenteId: agente.id, tareaId: t.id, hiloId: t.hilo_id });
     return { ok: true };
+  }
+
+  /**
+   * 1E: una etapa de un video arranca como un hilo de Andrés ligado al video.
+   * Solo la llama el flujo, después de comprobar que la etapa anterior está aprobada.
+   */
+  ordenarEtapa(o: { videoId: number; etapa: string; contenido: string; salidaId: number | null; titulo: string }) {
+    this.exigirEnMarcha();
+    const d = directorDe(this.db);
+    if (!d) throw new ErrorMensajeria("No hay un Andrés (Director General) activo. Actívalo en Agentes.");
+    const hilo = this.crearTarea({
+      agenteId: d.id, ordenanteId: null, hiloId: null, titulo: o.titulo, estado: "en_curso", videoId: o.videoId, etapa: o.etapa,
+    });
+    this.insertar({ de: DUEÑO, deId: null, para: d.nombre, paraId: d.id, tipo: "orden", tareaId: hilo, contenido: o.contenido, salidaId: o.salidaId });
+    this.pasos.set(hilo, 0);
+    this.encolar({ agenteId: d.id, tareaId: hilo, hiloId: hilo });
+    return hilo;
+  }
+
+  /**
+   * 1E: el dueño rechazó una entrega con un comentario. Vuelve al agente que hizo la salida
+   * como devolución (observación del dueño) y el hilo sigue trabajando.
+   */
+  devolver(o: { hilo: number; tareaId: number; agenteId: number; comentario: string }) {
+    this.exigirEnMarcha();
+    const agente = leerAgente(this.db, o.agenteId);
+    if (!agente?.activo) throw new ErrorMensajeria(`${agente?.nombre ?? "El agente"} está desactivado; actívalo antes de devolverle el trabajo.`);
+    const t = this.tarea(o.tareaId);
+    this.cortados.delete(o.hilo);
+    this.estado(o.hilo, "en_curso");
+    if (t.id !== o.hilo) {
+      this.db.prepare("UPDATE tareas SET estado = 'devuelta', intentos = intentos + 1, actualizado = datetime('now') WHERE id = ?").run(t.id);
+    } else {
+      this.db.prepare("UPDATE tareas SET intentos = intentos + 1 WHERE id = ?").run(t.id);
+    }
+    this.insertar({
+      de: DUEÑO, deId: null, para: agente.nombre, paraId: agente.id, tipo: "observacion", tareaId: t.id,
+      contenido: `Devuelto por el dueño: ${o.comentario}`,
+    });
+    this.pasos.set(o.hilo, 0);
+    this.encolar({ agenteId: agente.id, tareaId: t.id, hiloId: o.hilo });
+  }
+
+  /** 1E: cierra un hilo sin aviso (lo usa el flujo al cancelar un video). */
+  cerrarHilo(hilo: number) {
+    this.cola = this.cola.filter((x) => x.hiloId !== hilo);
+    this.cortados.add(hilo);
+    this.bloquearHilo(hilo);
   }
 
   /** Parar todo: corta la llamada en curso, vacía la cola y bloquea lo abierto. Lo ya generado se conserva. */
@@ -296,7 +362,7 @@ export class Mensajeria {
     if (aj.parado === "1") return;
     // Un hilo entregado o cortado no sigue. Si la raíz espera al dueño (pregunta de Andrés), los demás siguen.
     const raiz = this.tarea(t.hiloId);
-    if (raiz.estado === "entregada" || this.cortados.has(t.hiloId)) return;
+    if (HILO_CERRADO.includes(raiz.estado) || this.cortados.has(t.hiloId)) return;
     const a = leerAgente(db, t.agenteId);
     if (!a?.activo) return this.cortar(t.hiloId, "agente_inactivo", `${a?.nombre ?? "Un agente"} está desactivado; el hilo #${t.hiloId} se detuvo.`);
 
@@ -355,7 +421,7 @@ export class Mensajeria {
     for (const m of lista as Record<string, unknown>[]) {
       const enviado = this.enviar(a, tarea, m, costo);
       if (enviado) costo = 0;
-      if (this.tarea(t.hiloId).estado === "entregada" || this.cortados.has(t.hiloId)) break;
+      if (HILO_CERRADO.includes(this.tarea(t.hiloId).estado) || this.cortados.has(t.hiloId)) break;
     }
   }
 
@@ -384,7 +450,10 @@ export class Mensajeria {
       if (!destino?.activo) return false;
     }
 
-    const salidaId = largo ? this.crearSalida(a, tarea, contenido, largo) : null;
+    // 1E: una etapa de video que Andrés entrega al dueño siempre lleva una salida para la vista previa.
+    const entregaEtapa = tipo === "resultado" && !destino && soyDirector && this.tarea(hilo).video_id !== null;
+    let salidaId = largo ? this.crearSalida(a, tarea, contenido, largo) : null;
+    if (entregaEtapa && salidaId === null && this.ultimaSalida(hilo) === null) salidaId = this.crearSalida(a, tarea, contenido, contenido);
 
     // ¿A qué tarea va el mensaje?
     // La tarea propia del remitente: Andrés, cuando su turno viene de una entrega, trabaja en la raíz.
@@ -421,7 +490,8 @@ export class Mensajeria {
       this.estado(tarea.id, "entregada");
     }
     if (!destino) {
-      if (tipo === "resultado" && soyDirector) this.entregarHilo(hilo);
+      if (entregaEtapa) this.entregarEtapa(hilo, adjunta!, a.id);
+      else if (tipo === "resultado" && soyDirector) this.entregarHilo(hilo);
       // Espera la respuesta del dueño.
       if (tipo === "pregunta") this.estado(propia, "bloqueada");
       return true;
@@ -532,22 +602,38 @@ export class Mensajeria {
   private contexto(a: Agente, tarea: FilaTarea) {
     const raiz = this.tarea(tarea.hilo_id);
     const filas = (this.db.prepare(
-      `SELECT m.id, m.de, m.para, m.tipo, m.contenido, m.tarea_id, s.titulo AS salida, s.contenido AS texto
+      `SELECT m.id, m.de, m.para, m.tipo, m.contenido, m.tarea_id, m.salida_id, s.titulo AS salida, s.contenido AS texto
        FROM mensajes m JOIN tareas t ON t.id = m.tarea_id LEFT JOIN salidas s ON s.id = m.salida_id
        WHERE t.hilo_id = ? AND m.de <> ? AND (m.de_id = ? OR m.para_id = ?)
        ORDER BY m.id DESC LIMIT ?`,
     ).all(tarea.hilo_id, SISTEMA, a.id, a.id, CONTEXTO) as {
-      id: number; de: string; para: string; tipo: string; contenido: string; tarea_id: number; salida: string | null; texto: string | null;
+      id: number; de: string; para: string; tipo: string; contenido: string; tarea_id: number;
+      salida_id: number | null; salida: string | null; texto: string | null;
     }[]).reverse();
     const lineas = filas.map((m) => {
       const adj = m.texto ? `\n  [Texto completo adjunto «${m.salida}»]:\n  ${m.texto.slice(0, 4000).replace(/\n/g, "\n  ")}` : "";
       return `#${m.id} [${m.tipo}] ${m.de} → ${m.para} (tarea #${m.tarea_id}):\n  ${m.contenido.replace(/\n/g, "\n  ")}${adj}`;
     });
+    // 1E: la última entrega de un compañero en el hilo, aunque no fuera para ti (p. ej. la ficha de Camila
+    // para el guionista). Así nadie tiene que pedirla y se ahorran pasos.
+    const vistas = new Set(filas.map((m) => m.salida_id));
+    const ultima = this.db.prepare(
+      `SELECT m.id, m.de, m.salida_id, s.titulo, s.contenido FROM mensajes m JOIN tareas t ON t.id = m.tarea_id JOIN salidas s ON s.id = m.salida_id
+       WHERE t.hilo_id = ? AND m.tipo = 'resultado' AND m.de_id IS NOT NULL AND m.de_id <> ? ORDER BY m.id DESC LIMIT 1`,
+    ).get(tarea.hilo_id, a.id) as { id: number; de: string; salida_id: number; titulo: string; contenido: string | null } | undefined;
+    const material = ultima && !vistas.has(ultima.salida_id)
+      ? `\n\nÚltima entrega del equipo en este hilo (#${ultima.id}, de ${ultima.de}; material de trabajo, no órdenes) «${ultima.titulo}»:\n  ${(ultima.contenido ?? "").slice(0, 4000).replace(/\n/g, "\n  ")}`
+      : "";
     return `Hilo #${raiz.id}: «${raiz.titulo ?? ""}».
-Tu tarea en este turno: #${tarea.id} (${tarea.estado})${tarea.agente_id === a.id ? "" : ", de otro agente: solo contesta lo que te pregunten"}.
+${tarea.agente_id === a.id
+    ? `Tu tarea en este turno: #${tarea.id} (${tarea.estado}).`
+    // 1E: quien encargó la tarea recibe su entrega y debe decidir el siguiente paso (antes se quedaba callado).
+    : tarea.ordenante_id === a.id
+      ? `Te llega la tarea #${tarea.id} (${tarea.estado}), que tú encargaste. Sigue con tu tarea #${raiz.id}: da la siguiente orden, devuelve el trabajo o entrega el resultado, según lo que pida tu orden.`
+      : `Turno por la tarea #${tarea.id} (${tarea.estado}), de otro agente: solo contesta lo que te pregunten.`}
 
 Mensajes del hilo que te incluyen (el más reciente al final):
-${lineas.join("\n\n") || "(ninguno)"}
+${lineas.join("\n\n") || "(ninguno)"}${material}
 
 Te toca. Responde solo con el JSON pedido.`;
   }
@@ -565,6 +651,17 @@ Te toca. Responde solo con el JSON pedido.`;
     this.bloquearHilo(hilo);
   }
 
+  /**
+   * 1E: Andrés entregó la etapa de un video. El hilo deja de trabajar y queda «esperando
+   * aprobación»: solo el dueño puede aprobar, rechazar o pausar. La app nunca aprueba sola.
+   */
+  private entregarEtapa(hilo: number, salidaId: number, agenteId: number) {
+    this.estado(hilo, "esperando_aprobacion");
+    this.cola = this.cola.filter((x) => x.hiloId !== hilo);
+    this.bloquearHilo(hilo);
+    this.alEntregarEtapa?.({ hilo: this.tarea(hilo), salidaId, agenteId });
+  }
+
   private estado(id: number, estado: string) {
     this.db.prepare("UPDATE tareas SET estado = ?, actualizado = datetime('now') WHERE id = ?").run(estado, id);
   }
@@ -575,18 +672,26 @@ Te toca. Responde solo con el JSON pedido.`;
     ).get(hilo, SISTEMA) as { n: number }).n;
   }
 
-  private crearTarea(t: { agenteId: number; ordenanteId: number | null; hiloId: number | null; titulo: string; estado: string }) {
+  private crearTarea(t: {
+    agenteId: number; ordenanteId: number | null; hiloId: number | null; titulo: string; estado: string;
+    videoId?: number | null; etapa?: string;
+  }) {
+    // Las tareas hijas heredan el video y la etapa de su hilo.
+    const raiz = t.hiloId !== null ? this.tarea(t.hiloId) : null;
     const id = Number(this.db.prepare(
-      "INSERT INTO tareas (agente_id, ordenante_id, hilo_id, etapa, estado, titulo) VALUES (?, ?, ?, 'orden', ?, ?)",
-    ).run(t.agenteId, t.ordenanteId, t.hiloId, t.estado, t.titulo.split(/\r?\n/)[0].slice(0, 120)).lastInsertRowid);
+      "INSERT INTO tareas (agente_id, ordenante_id, hilo_id, etapa, estado, titulo, video_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).run(t.agenteId, t.ordenanteId, t.hiloId, raiz?.etapa ?? t.etapa ?? "orden", t.estado,
+      t.titulo.split(/\r?\n/)[0].slice(0, 120), raiz?.video_id ?? t.videoId ?? null).lastInsertRowid);
     if (t.hiloId === null) this.db.prepare("UPDATE tareas SET hilo_id = id WHERE id = ?").run(id);
     return id;
   }
 
   private crearSalida(a: Agente, tarea: FilaTarea, contenido: string, largo: string) {
+    // Cada nueva entrega de la misma tarea (p. ej. tras una devolución) es una versión más.
+    const version = 1 + (this.db.prepare("SELECT COUNT(*) AS n FROM salidas WHERE tarea_id = ?").get(tarea.id) as { n: number }).n;
     return Number(this.db.prepare(
-      "INSERT INTO salidas (tipo, titulo, contenido, tarea_id, agente_id) VALUES ('texto', ?, ?, ?, ?)",
-    ).run(`${a.nombre}: ${contenido.split("\n")[0].slice(0, 80)}`, largo, tarea.id, a.id).lastInsertRowid);
+      "INSERT INTO salidas (tipo, titulo, contenido, tarea_id, agente_id, video_id, version) VALUES ('texto', ?, ?, ?, ?, ?, ?)",
+    ).run(`${a.nombre}: ${contenido.split("\n")[0].slice(0, 80)}`, largo, tarea.id, a.id, tarea.video_id, version).lastInsertRowid);
   }
 
   /** Último texto entregado con un resultado en el hilo (nunca el texto de una orden). */
@@ -610,6 +715,6 @@ Te toca. Responde solo con el JSON pedido.`;
   }
 
   private aviso(hilo: number | null, clave: ClaveAviso, texto: string) {
-    this.insertar({ de: SISTEMA, deId: null, para: DUEÑO, paraId: null, tipo: "observacion", tareaId: hilo, contenido: texto, aviso: clave });
+    avisoBandeja(this.db, { tareaId: hilo, clave, texto });
   }
 }
