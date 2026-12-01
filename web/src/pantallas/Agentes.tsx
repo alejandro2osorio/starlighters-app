@@ -1,149 +1,269 @@
-import { useEffect, useState } from "react";
-import { api, ESTADOS, lineas, usd, type Agente, type Ajustes, type ResumenAgente } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, ESTADOS, usd, type Agente, type Conector, type ResumenAgente } from "../api";
+import { useApp } from "../estructura/base";
+import { useAvisos } from "../ui/avisos";
+import {
+  Avatar, Boton, BotonIcono, Buscador, Cargando, Chips, Dato, DetallesTecnicos, Encabezado, ErrorVista, Estado, FilaLista,
+  Interruptor, Orden, Panel, tonoDeEstado, Vacio,
+} from "../ui/componentes";
+import { Icono, type NombreIcono } from "../ui/iconos";
+import { normalizar, useLista } from "../ui/useLista";
+import { FichaAgente } from "./FichaAgente";
 import { Importar } from "./Importar";
+import { estadoConector, nombreCorto, ponerPermiso } from "./permisos";
 
-const VACIO: Partial<Agente> = {
-  nombre: "", cargo: "", instrucciones: "", recibe: "", entrega: "", habla_con: "", herramientas: "",
-  pide_aprobacion: "", si_falla: "", modelo: null, tope_gasto: null, limite_salida: 1500, activo: 1,
+export const ICONO_TIPO: Record<string, NombreIcono> = {
+  montaje: "montaje", voz: "voz", subtitulos: "subtitulos", imagen: "imagen", video: "video", busqueda: "web", publicacion: "subir",
 };
+const estadoAgente = (a: ResumenAgente) => (a.activo ? ESTADOS[a.estado] ?? a.estado : "Desactivado");
+const tonoAgente = (a: ResumenAgente) => (a.activo ? tonoDeEstado(a.estado) : "apagado");
 
-const SEIS_CAMPOS: [keyof Agente, string][] = [
-  ["recibe", "Recibe"], ["entrega", "Entrega"], ["habla_con", "Habla con"],
-  ["herramientas", "Herramientas"], ["pide_aprobacion", "Pide aprobación cuando"], ["si_falla", "Si falla"],
-];
+/** Agentes: el equipo, su estado y gasto; detalle en el panel; ficha completa para crear o editar. */
+export function Agentes() {
+  const { ruta } = useApp();
+  const [a, b] = ruta.partes;
+  if (a === "importar") return <Importar />;
+  if (a === "nuevo") return <FichaAgente id={null} />;
+  if (a && b === "editar") return <FichaAgente id={Number(a)} />;
+  return <ListaAgentes seleccion={a ? Number(a) : null} />;
+}
 
-export function Agentes({ abrirChat, alCambiar }: { abrirChat: (a: ResumenAgente) => void; alCambiar: () => void }) {
-  const [lista, setLista] = useState<ResumenAgente[]>([]);
-  const [ficha, setFicha] = useState<Partial<Agente> | null>(null);
-  const [importando, setImportando] = useState(false);
+function ListaAgentes({ seleccion }: { seleccion: number | null }) {
+  const { version, ir, reemplazar } = useApp();
+  const [lista, setLista] = useState<ResumenAgente[] | null>(null);
   const [error, setError] = useState("");
+  const cargar = useCallback(() => {
+    api<ResumenAgente[]>("/agentes").then((l) => { setLista(l); setError(""); }).catch((e) => setError(e.message));
+  }, []);
+  useEffect(() => { cargar(); }, [cargar, version]);
 
-  const cargar = () => api<ResumenAgente[]>("/agentes").then(setLista).catch((e) => setError(e.message));
-  useEffect(() => { cargar(); }, []);
+  const l = useLista<ResumenAgente, "todos" | "activos" | "trabajando" | "inactivos", "nombre" | "gasto" | "estado">(lista, {
+    texto: (x) => `${x.nombre} ${x.cargo}`,
+    filtros: {
+      todos: () => true, activos: (x) => !!x.activo,
+      trabajando: (x) => !!x.activo && x.estado !== "libre", inactivos: (x) => !x.activo,
+    },
+    ordenes: {
+      nombre: (x, y) => x.nombre.localeCompare(y.nombre, "es"),
+      gasto: (x, y) => y.gasto_mes - x.gasto_mes,
+      estado: (x, y) => (y.activo - x.activo) || estadoAgente(x).localeCompare(estadoAgente(y), "es"),
+    },
+    filtro: "todos", orden: "nombre",
+  });
 
-  const abrir = async (id: number) => {
-    setError("");
-    try { setFicha(await api<Agente>(`/agentes/${id}`)); } catch (e) { setError((e as Error).message); }
-  };
-
-  if (importando) {
-    return <Importar alTerminar={() => { setImportando(false); cargar(); alCambiar(); }} />;
-  }
-  if (ficha) {
-    return <Ficha inicial={ficha} alCerrar={() => { setFicha(null); cargar(); alCambiar(); }} abrirChat={abrirChat} />;
-  }
-
+  const elegido = lista?.find((x) => x.id === seleccion);
   return (
-    <section>
-      <div className="fila">
-        <button className="primario" onClick={() => setFicha({ ...VACIO })}>Crear agente</button>
-        <button onClick={() => setImportando(true)}>Importar agentes</button>
+    <div className="pantalla">
+      <Encabezado titulo="Agentes" descripcion="Tu equipo: qué hace cada uno, qué puede usar y cuánto gasta.">
+        <Boton variante="fantasma" icono="descargar" onClick={() => ir("agentes/importar")}>Importar fichas</Boton>
+        <Boton variante="primario" icono="mas" onClick={() => ir("agentes/nuevo")}>Crear agente</Boton>
+      </Encabezado>
+      <div className="barra-lista">
+        <Buscador valor={l.busqueda} onChange={l.setBusqueda} placeholder="Buscar por nombre o cargo" />
+        <Chips etiqueta="Filtrar agentes" valor={l.filtro} onChange={l.setFiltro} opciones={[
+          { valor: "todos", texto: "Todos", n: l.conteos.todos }, { valor: "activos", texto: "Activos", n: l.conteos.activos },
+          { valor: "trabajando", texto: "Ocupados", n: l.conteos.trabajando }, { valor: "inactivos", texto: "Desactivados", n: l.conteos.inactivos },
+        ]} />
+        <span className="espacio" />
+        <Orden valor={l.orden} onChange={l.setOrden} opciones={[{ valor: "nombre", texto: "Nombre" }, { valor: "gasto", texto: "Gasto del mes" }, { valor: "estado", texto: "Estado" }]} />
       </div>
-      {error && <p className="error">{error}</p>}
-      {!lista.length && <p className="tenue">Aún no hay agentes. Crea uno o importa las fichas de starlighters_studios.</p>}
-      <div className="tarjetas">
-        {lista.map((a) => (
-          <article key={a.id} className={`tarjeta ${a.activo ? "" : "inactiva"}`}>
-            <h3>{a.nombre}</h3>
-            <p className="tenue">{a.cargo}</p>
-            <p>
-              <span className={`etiqueta ${a.estado}`}>{a.activo ? ESTADOS[a.estado] ?? a.estado : "Desactivado"}</span>{" "}
-              <span className="tenue">Gasto del mes: {usd(a.gasto_mes)}{a.tope_gasto != null && ` / ${usd(a.tope_gasto)}`}</span>
-            </p>
-            <div className="fila">
-              <button onClick={() => abrir(a.id)}>Ficha</button>
-              <button disabled={!a.activo} onClick={() => abrirChat(a)}>Chat</button>
-            </div>
-          </article>
-        ))}
-      </div>
-    </section>
+      {error && !lista ? <ErrorVista mensaje={error} reintentar={cargar} />
+        : !lista ? <Cargando filas={6} />
+        : !lista.length ? (
+          <Vacio icono="agentes" titulo="Aún no hay agentes" texto="Crea uno desde cero o importa las fichas del equipo desde starlighters_studios (los archivos no se modifican).">
+            <Boton onClick={() => ir("agentes/importar")}>Importar fichas</Boton>
+            <Boton variante="primario" icono="mas" onClick={() => ir("agentes/nuevo")}>Crear agente</Boton>
+          </Vacio>
+        ) : !l.visibles.length ? <Vacio icono="buscar" titulo="Ningún agente coincide"><Boton onClick={l.limpiar}>Quitar filtros</Boton></Vacio> : (
+          <>
+            <div className="cabecera-tabla" aria-hidden="true"><span>Agente</span><span>Estado</span><span className="derecha">Gasto del mes</span></div>
+            <ul className="lista">
+              {l.visibles.map((x) => (
+                <li key={x.id} className={x.activo ? "" : "atenuado"}>
+                  <FilaLista inicio={<Avatar nombre={x.nombre} />} titulo={x.nombre} sub={x.cargo} seleccionada={x.id === seleccion}
+                    lado={<>
+                      <span className="col-estado"><Estado tono={tonoAgente(x)} activo={!!x.activo && x.estado === "trabajando"}>{estadoAgente(x)}</Estado></span>
+                      <span className="col-gasto numero">{usd(x.gasto_mes)}{x.tope_gasto != null && <span className="muy-tenue"> / {usd(x.tope_gasto)}</span>}</span>
+                    </>}
+                    onClick={() => reemplazar(`agentes/${x.id}`)} />
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      {elegido && <PanelAgente key={elegido.id} resumen={elegido} onCerrar={() => reemplazar("agentes")} alCambiar={cargar} />}
+    </div>
   );
 }
 
-function Ficha({ inicial, alCerrar, abrirChat }: {
-  inicial: Partial<Agente>; alCerrar: () => void; abrirChat: (a: ResumenAgente) => void;
-}) {
-  const [a, setA] = useState(inicial);
-  const [ajustes, setAjustes] = useState<Ajustes | null>(null);
+/* ------------------------------------------------------------------ */
+/* Panel de un agente                                                  */
+/* ------------------------------------------------------------------ */
+function PanelAgente({ resumen, onCerrar, alCambiar }: { resumen: ResumenAgente; onCerrar: () => void; alCambiar: () => void }) {
+  const { ir, abrirChat, refrescar } = useApp();
+  const { avisar, confirmar } = useAvisos();
+  const [ficha, setFicha] = useState<Agente | null>(null);
+  const [conectores, setConectores] = useState<Conector[] | null>(null);
   const [error, setError] = useState("");
-  const [guardado, setGuardado] = useState("");
-  const [verFicha, setVerFicha] = useState(false);
-  const nuevo = !a.id;
+  const corto = resumen.nombre.split(" ")[0];
 
-  useEffect(() => { api<Ajustes>("/ajustes").then(setAjustes).catch(() => {}); }, []);
-  const poner = (k: keyof Agente, v: unknown) => { setGuardado(""); setA({ ...a, [k]: v }); };
+  const cargar = useCallback(() => {
+    api<Agente>(`/agentes/${resumen.id}`).then(setFicha).catch((e) => setError(e.message));
+    api<Conector[]>("/conectores").then(setConectores).catch((e) => setError(e.message));
+  }, [resumen.id]);
+  useEffect(() => { cargar(); }, [cargar]);
 
-  const guardar = async () => {
-    setError("");
-    const { ficha_completa: _f, lineas: _l, id, estado: _e, origen: _o, ...datos } = a;
+  const ponerActivo = async (activo: boolean) => {
+    const ok = await confirmar({
+      titulo: activo ? `¿Activar a ${corto}?` : `¿Desactivar a ${corto}?`,
+      texto: activo ? `${corto} podrá recibir tareas y gastar dentro de su tope.` : `${corto} dejará de recibir tareas y no gastará. Sus datos se conservan.`,
+      boton: activo ? "Activar" : "Desactivar", peligro: !activo,
+    });
+    if (!ok) return;
+    const poner = (v: boolean) => api(`/agentes/${resumen.id}`, { method: "PUT", body: { activo: v ? 1 : 0 } });
     try {
-      const r = nuevo
-        ? await api<Agente>("/agentes", { body: datos })
-        : await api<Agente>(`/agentes/${id}`, { method: "PUT", body: datos });
-      setA(r);
-      setGuardado("Guardado.");
-    } catch (e) {
-      setError((e as Error).message);
-    }
+      await poner(activo);
+      avisar(`${corto} ${activo ? "activado" : "desactivado"}`, { deshacer: async () => { await poner(!activo); cargar(); alCambiar(); refrescar(); } });
+    } catch (e) { avisar((e as Error).message, { tono: "error" }); }
+    cargar(); alCambiar(); refrescar();
   };
 
-  const n = lineas(a.instrucciones);
+  const cambiar = async (c: Conector, cambios: { permitido: boolean; exige_aprobacion?: boolean }, textoOk: string, inverso: { permitido: boolean; exige_aprobacion?: boolean }) => {
+    try {
+      await ponerPermiso(c, resumen.id, cambios);
+      avisar(textoOk, {
+        deshacer: async () => {
+          const fresco = (await api<Conector[]>("/conectores")).find((x) => x.clave === c.clave)!;
+          await ponerPermiso(fresco, resumen.id, inverso); cargar(); alCambiar();
+        },
+      });
+    } catch (e) { avisar((e as Error).message, { tono: "error" }); }
+    cargar(); alCambiar();
+  };
+  const añadir = async (c: Conector) => {
+    if (await confirmar({ titulo: `¿Dar a ${corto} permiso para usar ${nombreCorto(c)}?`, texto: "Cada uso pedirá tu aprobación. Puedes cambiarlo después.", boton: "Dar permiso" }))
+      cambiar(c, { permitido: true }, `${nombreCorto(c)} asignado a ${corto}`, { permitido: false });
+  };
+  const quitar = async (c: Conector) => {
+    if (await confirmar({ titulo: `¿Quitar a ${corto} el permiso de ${nombreCorto(c)}?`, texto: `${corto} ya no podrá usarlo.`, boton: "Quitar permiso", peligro: true })) {
+      const p = c.permisos.find((x) => x.agente_id === resumen.id);
+      cambiar(c, { permitido: false }, `${nombreCorto(c)} quitado a ${corto}`, { permitido: true, exige_aprobacion: p ? !!p.exige_aprobacion : true });
+    }
+  };
+  const aprobacion = async (c: Conector, exige: boolean) => {
+    if (await confirmar({
+      titulo: exige ? `¿Pedir tu aprobación en cada uso de ${nombreCorto(c)}?` : `¿Dejar que ${corto} use ${nombreCorto(c)} sin pedirte aprobación?`,
+      texto: exige ? "Cada uso esperará tu decisión en la Bandeja." : "Podrá usarlo directamente, dentro de su permiso. Es una herramienta local sin costo en dinero.",
+      boton: exige ? "Pedir aprobación" : "No pedir aprobación", peligro: !exige,
+    })) cambiar(c, { permitido: true, exige_aprobacion: exige }, exige ? "Ahora pide tu aprobación" : "Ya no pide tu aprobación", { permitido: true, exige_aprobacion: !exige });
+  };
+
+  const asignados = (conectores ?? []).filter((c) => c.permisos.some((p) => p.agente_id === resumen.id));
+  const disponibles = (conectores ?? []).filter((c) => !c.futuro && !c.permisos.some((p) => p.agente_id === resumen.id));
+  const activo = !!(ficha?.activo ?? resumen.activo);
+
   return (
-    <section className="ficha">
-      <div className="fila">
-        <button onClick={alCerrar}>← Volver</button>
-        <h3>{nuevo ? "Crear agente" : a.nombre}</h3>
-        <span className="espacio" />
-        {!nuevo && <button disabled={!a.activo} onClick={() => abrirChat(a as ResumenAgente)}>Abrir chat</button>}
+    <Panel tipo="Agente" onCerrar={onCerrar} pie={
+      <>
+        <Boton variante="primario" icono="chat" disabled={!activo} title={!activo ? "Actívalo para hablar con él" : undefined}
+          onClick={() => abrirChat(resumen.id)}>Hablar con {corto}</Boton>
+        <Boton icono="editar" onClick={() => ir(`agentes/${resumen.id}/editar`)}>Editar ficha</Boton>
+      </>
+    }>
+      <div className="cabeza-ficha">
+        <Avatar nombre={resumen.nombre} tamaño={52} />
+        <div><h2>{resumen.nombre}</h2><p className="subtitulo">{resumen.cargo}</p></div>
+      </div>
+      {error && <p className="error pequeño">{error}</p>}
+      <div className="datos">
+        <Dato rotulo="Estado"><Estado tono={tonoAgente({ ...resumen, activo: activo ? 1 : 0 })} activo={activo && resumen.estado === "trabajando"}>{estadoAgente({ ...resumen, activo: activo ? 1 : 0 })}</Estado></Dato>
+        <Dato rotulo="Gasto del mes"><span className="numero">{usd(resumen.gasto_mes)}</span>{resumen.tope_gasto != null && <span className="muy-tenue"> de {usd(resumen.tope_gasto)}</span>}</Dato>
+        <Dato rotulo="Qué hace ahora"><span className="muy-tenue">Pronto</span></Dato>
+        <Dato rotulo="Modelo">{ficha?.modelo ?? "Por defecto"}</Dato>
       </div>
 
-      <div className="rejilla">
-        <label>Nombre<input value={a.nombre ?? ""} onChange={(e) => poner("nombre", e.target.value)} /></label>
-        <label>Cargo<input value={a.cargo ?? ""} onChange={(e) => poner("cargo", e.target.value)} /></label>
-        <label>Modelo
-          <select value={a.modelo ?? ""} onChange={(e) => poner("modelo", e.target.value || null)}>
-            <option value="">Por defecto ({ajustes?.modelos.find((m) => m.id === ajustes.modelo_por_defecto)?.nombre ?? "Haiku 5.5"})</option>
-            {ajustes?.modelos.map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}
-          </select>
-        </label>
-        <label>Tope de gasto del mes (USD, vacío = sin tope propio)
-          <input type="number" min="0" step="0.01" value={a.tope_gasto ?? ""}
-            onChange={(e) => poner("tope_gasto", e.target.value === "" ? null : Number(e.target.value))} />
-        </label>
-        <label>Límite de salida (tokens)
-          <input type="number" min="200" max="16000" step="100" value={a.limite_salida ?? 1500}
-            onChange={(e) => poner("limite_salida", Number(e.target.value))} />
-        </label>
-        <label className="casilla">
-          <input type="checkbox" checked={!!a.activo} onChange={(e) => poner("activo", e.target.checked ? 1 : 0)} /> Activo
-        </label>
+      <div className="ajuste-fila">
+        <div className="espacio"><div className="rotulo-ajuste">Activo</div><div className="ayuda-ajuste">Si lo desactivas no recibe tareas ni gasta.</div></div>
+        <Interruptor activo={activo} etiqueta={activo ? `Desactivar a ${corto}` : `Activar a ${corto}`} onChange={ponerActivo} disabled={!ficha} />
       </div>
 
-      <label>Instrucciones de trabajo <span className={n >= 10 && n <= 15 ? "tenue" : "aviso"}>({n} líneas; se piden de 10 a 15)</span>
-        <textarea rows={15} value={a.instrucciones ?? ""} onChange={(e) => poner("instrucciones", e.target.value)} />
-      </label>
-
-      <h4>Plantilla de seis campos</h4>
-      <div className="rejilla">
-        {SEIS_CAMPOS.map(([k, t]) => (
-          <label key={k}>{t}<textarea rows={2} value={(a[k] as string) ?? ""} onChange={(e) => poner(k, e.target.value)} /></label>
-        ))}
+      <div className="apilado">
+        <div className="rotulo-seccion">Conectores que puede usar</div>
+        {!conectores ? <Cargando filas={1} /> : (
+          <>
+            {!asignados.length && <p className="muy-tenue pequeño">Aún no puede usar ninguno. Añádelo abajo.</p>}
+            <ul className="lista compacta">
+              {asignados.map((c) => {
+                const p = c.permisos.find((x) => x.agente_id === resumen.id)!;
+                const e = estadoConector(c);
+                return (
+                  <li key={c.clave} className="conector-asignado">
+                    <span className="icono-caja"><Icono nombre={ICONO_TIPO[c.tipo] ?? "conectores"} /></span>
+                    <span className="espacio">
+                      <span className="nombre-asignado">{nombreCorto(c)}</span>
+                      <span className="muy-tenue pequeño">{e.texto}{e.tono === "peligro" ? "" : p.exige_aprobacion ? " · pide tu aprobación" : " · sin aprobación"}</span>
+                    </span>
+                    <Interruptor activo={!!p.exige_aprobacion} etiqueta="Pedir mi aprobación en cada uso" onChange={(v) => aprobacion(c, v)} />
+                    <BotonIcono icono="cerrar" etiqueta={`Quitar ${nombreCorto(c)}`} pequeño onClick={() => quitar(c)} />
+                  </li>
+                );
+              })}
+            </ul>
+            <AñadirConector disponibles={disponibles} elegir={añadir} />
+          </>
+        )}
       </div>
-      <p className="tenue">Los conectores que puede usar este agente se asignan en la pantalla Conectores, en «Permisos por agente».</p>
 
-      {a.ficha_completa && (
-        <details open={verFicha} onToggle={(e) => setVerFicha((e.target as HTMLDetailsElement).open)}>
-          <summary>Ficha completa importada (solo lectura)</summary>
-          <pre className="fuente">{a.ficha_completa}</pre>
-        </details>
+      <div className="fila-pronto"><Icono nombre="rayo" tamaño={16} /><span className="espacio">Skills</span><span>Pronto</span></div>
+
+      {ficha?.instrucciones && (
+        <DetallesTecnicos titulo="Instrucciones de trabajo"><div className="texto-largo">{ficha.instrucciones}</div></DetallesTecnicos>
       )}
+    </Panel>
+  );
+}
 
-      <div className="fila">
-        <button className="primario" onClick={guardar}>{nuevo ? "Crear agente" : "Guardar cambios"}</button>
-        {guardado && <span className="ok">{guardado}</span>}
-        {error && <span className="error">{error}</span>}
+/** Buscador para añadir un conector a un agente. */
+function AñadirConector({ disponibles, elegir }: { disponibles: Conector[]; elegir: (c: Conector) => void }) {
+  const [q, setQ] = useState("");
+  const [abierto, setAbierto] = useState(false);
+  const [sel, setSel] = useState(0);
+  const ref = useRef<HTMLDivElement>(null);
+  const lista = useMemo(() => disponibles.filter((c) => normalizar(`${c.nombre} ${c.tipo}`).includes(normalizar(q.trim()))), [disponibles, q]);
+  const i = Math.min(sel, Math.max(lista.length - 1, 0));
+  useEffect(() => {
+    if (!abierto) return;
+    const fuera = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setAbierto(false); };
+    document.addEventListener("mousedown", fuera);
+    return () => document.removeEventListener("mousedown", fuera);
+  }, [abierto]);
+  if (!disponibles.length) return <p className="muy-tenue pequeño">Ya puede usar todos los conectores disponibles.</p>;
+  const escoger = (c: Conector) => { setAbierto(false); setQ(""); elegir(c); };
+  return (
+    <div className="añadir" ref={ref}>
+      <div className="buscador ancho-completo">
+        <Icono nombre="mas" tamaño={16} />
+        <input value={q} placeholder="Añadir conector…" aria-label="Añadir conector" role="combobox" aria-expanded={abierto}
+          onFocus={() => setAbierto(true)} onChange={(e) => { setQ(e.target.value); setAbierto(true); setSel(0); }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") { e.preventDefault(); setAbierto(true); setSel(Math.min(i + 1, lista.length - 1)); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); setSel(Math.max(i - 1, 0)); }
+            else if (e.key === "Enter" && abierto && lista[i]) { e.preventDefault(); escoger(lista[i]); }
+            else if (e.key === "Escape" && abierto) { e.stopPropagation(); setAbierto(false); }
+          }} />
       </div>
-    </section>
+      {abierto && (
+        <div className="lista-emergente en-linea" role="listbox">
+          {!lista.length && <p className="muy-tenue pequeño" style={{ padding: 10 }}>Ningún conector coincide.</p>}
+          {lista.map((c, k) => (
+            <div key={c.clave} role="option" aria-selected={k === i} className={`op-emergente ${k === i ? "activa" : ""}`}
+              onMouseMove={() => setSel(k)} onClick={() => escoger(c)}>
+              <Icono nombre={ICONO_TIPO[c.tipo] ?? "conectores"} tamaño={16} />
+              <span className="cuerpo"><span className="nombre">{nombreCorto(c)}</span><span className="sub">{estadoConector(c).texto}</span></span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

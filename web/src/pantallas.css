@@ -1,0 +1,85 @@
+/* ==========================================================================
+   Fases 4 y 5: Agentes, Conectores (y su asistente) y Ajustes
+   ========================================================================== */
+.atenuado { opacity: .55; }
+.derecha { text-align: right; }
+.migas { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--tenue); margin-bottom: -12px; }
+
+/* Lista de agentes con columnas */
+.cabecera-tabla { display: grid; grid-template-columns: 1fr 170px 150px 16px; gap: 16px; padding: 0 12px 0 64px; font-size: 12px; color: var(--muy-tenue); }
+.cabecera-tabla span:first-child { grid-column: 1; }
+.fila-lista .col-estado { width: 170px; display: inline-flex; }
+.fila-lista .col-gasto { width: 150px; text-align: right; }
+@media (max-width: 1100px) { .cabecera-tabla { display: none; } .fila-lista .col-estado { width: auto; } .fila-lista .col-gasto { width: auto; } }
+
+/* Cabecera de ficha en paneles */
+.cabeza-ficha { display: flex; align-items: center; gap: 14px; }
+.cabeza-ficha h2 { font-size: 20px; }
+.icono-caja.grande { width: 52px; height: 52px; border-radius: 14px; }
+
+/* Fila de ajuste: texto + control */
+.ajuste-fila { display: flex; align-items: center; gap: 16px; }
+.rotulo-ajuste { font-weight: 500; color: var(--texto); }
+.ayuda-ajuste { font-size: 13px; color: var(--tenue); margin-top: 2px; }
+
+/* Conectores asignados a un agente */
+.conector-asignado { display: flex; align-items: center; gap: 10px; padding: 8px 4px 8px 8px; border-radius: 12px; }
+.conector-asignado:hover { background: var(--superficie-2); }
+.conector-asignado .espacio { display: flex; flex-direction: column; min-width: 0; }
+.nombre-asignado { font-weight: 500; }
+.añadir { position: relative; }
+.lista-emergente.en-linea { position: absolute; left: 0; right: 0; top: calc(100% + 4px); }
+.fila-pronto { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; border: 1px dashed var(--linea); color: var(--muy-tenue); font-size: 14px; }
+
+/* Ficha de agente (página completa) */
+.grupo-form { display: flex; flex-direction: column; gap: 16px; padding: 4px 0 8px; }
+.grupo-form + .grupo-form { padding-top: 24px; border-top: 1px solid var(--linea-suave); }
+.grupo-form > h2 { font-size: 16px; }
+.barra-guardar { position: sticky; bottom: 0; z-index: 4; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 -12px; padding: 14px 12px; background: linear-gradient(180deg, rgba(15, 15, 19, 0) 0%, var(--fondo) 30%); }
+.barra-guardar .mensaje-error { flex-basis: 100%; }
+
+/* Importar */
+.ficha-importar { display: flex; flex-direction: column; }
+.cabeza-importar { display: flex; align-items: center; gap: 8px; }
+.cabeza-importar > .fila-lista { flex: 1; min-width: 0; }
+.cuerpo-importar { display: flex; flex-direction: column; gap: 16px; padding: 8px 12px 24px 64px; }
+
+/* Conectores */
+.fila-conector { display: flex; align-items: center; gap: 8px; }
+.fila-conector > .fila-lista { flex: 1; min-width: 0; }
+.acciones-conector { display: flex; align-items: center; gap: 10px; padding-right: 12px; }
+.pasos-instalar { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; color: var(--texto-2); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.tabla-permisos { display: flex; flex-direction: column; }
+.fila-permiso { display: grid; grid-template-columns: 1fr 96px 112px; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--linea-suave); font-size: 14px; }
+.fila-permiso.cabecera { font-size: 12px; color: var(--muy-tenue); padding-top: 0; }
+.fila-permiso > span:not(:first-child) { display: flex; justify-content: center; }
+.agente-permiso { display: flex; align-items: center; gap: 10px; min-width: 0; }
+
+/* Asistente «Añadir conector» */
+.dialogo.asistente { width: 620px; max-height: calc(100vh - 48px); gap: 16px; }
+.asistente-cabeza { display: flex; align-items: center; gap: 8px; }
+.asistente-cabeza h2 { flex: 1; }
+.pasos { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; }
+.pasos li { flex: 1; display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 3px solid var(--superficie-3); font-size: 13px; color: var(--muy-tenue); }
+.pasos li.hecho { border-top-color: var(--acento); color: var(--texto-2); }
+.pasos li.actual { border-top-color: var(--acento); color: var(--texto); font-weight: 500; }
+.pasos .num { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; background: var(--superficie-3); color: var(--tenue); }
+.pasos li.hecho .num, .pasos li.actual .num { background: var(--acento); color: var(--sobre-acento); }
+.asistente-cuerpo { display: flex; flex-direction: column; gap: 14px; min-height: 220px; max-height: 56vh; overflow-y: auto; padding-right: 4px; }
+.fila-elegir { flex-direction: row; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; font-size: 14px; color: var(--texto); cursor: pointer; }
+.fila-elegir:hover { background: var(--superficie-2); }
+.dialogo .acciones .espacio { flex: 1; }
+
+/* Ajustes */
+.indice-ajustes { display: flex; gap: 6px; flex-wrap: wrap; }
+.grupo-ajustes { display: flex; flex-direction: column; scroll-margin-top: 16px; }
+.grupo-ajustes > h2 { display: flex; align-items: center; gap: 10px; font-size: 16px; padding: 8px 0 12px; }
+.grupo-ajustes > h2 .icono { color: var(--acento-texto); }
+.ajuste { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 420px); gap: 24px; align-items: center; padding: 16px 0; border-top: 1px solid var(--linea-suave); }
+.ajuste-control { display: flex; flex-direction: column; align-items: stretch; }
+.ajuste-control > .etiqueta { align-self: flex-start; }
+.ajuste-control select { width: 100%; }
+.campo-ajuste { display: flex; align-items: center; gap: 8px; }
+.campo-ajuste input { flex: 1; min-width: 0; }
+.opciones-modo { display: flex; gap: 8px; }
+@media (max-width: 1100px) { .ajuste { grid-template-columns: 1fr; gap: 10px; } }
