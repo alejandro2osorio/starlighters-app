@@ -1,91 +1,136 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ESTADOS_SALIDA, fecha, type Salida } from "../api";
+import { useApp } from "../estructura/base";
+import { useAvisos } from "../ui/avisos";
+import {
+  Boton, Buscador, Cargando, Chips, Dato, DetallesTecnicos, ErrorVista, Estado, FilaLista, IconoCaja, Orden, Panel, tonoDeEstado, Vacio,
+} from "../ui/componentes";
+import type { NombreIcono } from "../ui/iconos";
+import { useLista } from "../ui/useLista";
 
 /** Vista previa según el tipo: texto o informe, imagen, reproductor de audio o de video. */
 export function VistaPrevia({ id, tipo, contenido }: { id: number; tipo: string; contenido: string | null }) {
   const medio = `/api/salidas/${id}/medio`;
-  if (tipo === "imagen") return <img src={medio} alt="Vista previa" style={{ maxWidth: "100%", maxHeight: 360 }} />;
-  if (tipo === "audio") return <audio controls src={medio} />;
-  if (tipo === "video") return <video controls src={medio} style={{ maxWidth: "100%", maxHeight: 360 }} />;
-  return <div className="fuente">{contenido ?? ""}</div>;
+  if (tipo === "imagen") return <img className="vista-medio" src={medio} alt="Vista previa" />;
+  if (tipo === "audio") return <audio controls src={medio} style={{ width: "100%" }} />;
+  if (tipo === "video") return <video className="vista-medio" controls src={medio} />;
+  return <div className="texto-largo">{contenido ?? ""}</div>;
 }
 
+const ICONOS: Record<string, NombreIcono> = { texto: "archivo", informe: "informes", imagen: "imagen", audio: "voz", video: "video" };
+const TIPOS_SALIDA: Record<string, string> = { texto: "Texto", informe: "Informe", imagen: "Imagen", audio: "Audio", video: "Video" };
+
 /** Salidas de los agentes: vista previa, Descargar (solo aquí se crea un archivo) y Descartar. */
-export function Salidas({ version }: { version: number }) {
-  const [lista, setLista] = useState<Salida[] | null>(null);
+export function SalidasSeccion({ id, abrir }: { id: number | null; abrir: (id: number | null) => void }) {
+  const { version } = useApp();
   const [verDescartadas, setVerDescartadas] = useState(false);
-  const [abierta, setAbierta] = useState<number | null>(null);
-  const [mensaje, setMensaje] = useState<{ id: number; texto: string; archivos?: string[] } | null>(null);
+  const [lista, setLista] = useState<Salida[] | null>(null);
   const [error, setError] = useState("");
 
   const cargar = useCallback(() => {
-    api<Salida[]>(`/salidas${verDescartadas ? "?descartadas=1" : ""}`).then(setLista).catch((e) => setError(e.message));
+    api<Salida[]>(`/salidas${verDescartadas ? "?descartadas=1" : ""}`).then((l) => { setLista(l); setError(""); }).catch((e) => setError(e.message));
   }, [verDescartadas]);
   useEffect(() => { cargar(); }, [cargar, version]);
 
-  const accion = async (s: Salida, que: "descargar" | "descartar") => {
-    setError(""); setMensaje(null);
-    try {
-      if (que === "descargar") {
-        const r = await api<{ ruta: string }>(`/salidas/${s.id}/descargar`, { body: {} });
-        setMensaje({ id: s.id, texto: `Guardado en ${r.ruta}` });
-      } else {
-        const r = await api<{ archivos: string[] }>(`/salidas/${s.id}/descartar`, { body: {} });
-        setMensaje({ id: s.id, texto: r.archivos.length ? "Descartada. El archivo se conserva:" : "Descartada.", archivos: r.archivos });
-      }
-    } catch (e) { setError((e as Error).message); }
-    cargar();
-  };
+  const l = useLista<Salida, "todas" | "esperan" | "texto" | "medios", "recientes" | "titulo">(lista, {
+    texto: (s) => `${s.titulo} ${s.agente ?? ""} ${s.video_tema ?? ""}`,
+    filtros: {
+      todas: () => true, esperan: (s) => s.espera_aprobacion,
+      texto: (s) => s.tipo === "texto" || s.tipo === "informe", medios: (s) => ["imagen", "audio", "video"].includes(s.tipo),
+    },
+    ordenes: { recientes: (a, b) => b.id - a.id, titulo: (a, b) => a.titulo.localeCompare(b.titulo, "es") },
+    filtro: "todas", orden: "recientes",
+  });
 
-  const borrarArchivo = async (id: number, archivos: string[]) => {
-    if (!window.confirm(`¿Borrar definitivamente?\n${archivos.join("\n")}`)) return;
+  const elegida = lista?.find((s) => s.id === id);
+  return (
+    <>
+      <div className="barra-lista">
+        <Buscador valor={l.busqueda} onChange={l.setBusqueda} placeholder="Buscar por título, agente o video" />
+        <Chips etiqueta="Tipo" valor={l.filtro} onChange={l.setFiltro} opciones={[
+          { valor: "todas", texto: "Todas", n: l.conteos.todas }, { valor: "esperan", texto: "Esperan aprobación", n: l.conteos.esperan },
+          { valor: "texto", texto: "Textos", n: l.conteos.texto }, { valor: "medios", texto: "Imagen, audio y video", n: l.conteos.medios },
+        ]} />
+        <button type="button" className={`chip ${verDescartadas ? "activo" : ""}`} aria-pressed={verDescartadas} onClick={() => setVerDescartadas(!verDescartadas)}>Incluir descartadas</button>
+        <span className="espacio" />
+        <Orden valor={l.orden} onChange={l.setOrden} opciones={[{ valor: "recientes", texto: "Más recientes" }, { valor: "titulo", texto: "Título (A-Z)" }]} />
+      </div>
+      {error && !lista ? <ErrorVista mensaje={error} reintentar={cargar} />
+        : !lista ? <Cargando filas={3} />
+        : !lista.length ? <Vacio icono="archivo" titulo="Todavía no hay salidas" texto="Lo que entreguen los agentes (guiones, voces, videos) aparecerá aquí con su vista previa." />
+        : !l.visibles.length ? <Vacio icono="buscar" titulo="Ninguna salida coincide"><Boton onClick={l.limpiar}>Quitar filtros</Boton></Vacio> : (
+          <ul className="lista">
+            {l.visibles.map((s) => (
+              <li key={s.id}>
+                <FilaLista inicio={<IconoCaja icono={ICONOS[s.tipo] ?? "archivo"} />} titulo={s.titulo} seleccionada={s.id === id}
+                  sub={[TIPOS_SALIDA[s.tipo], s.version > 1 && `versión ${s.version}`, s.video_tema && `«${s.video_tema}»`, s.agente, fecha(s.creado)].filter(Boolean).join(" · ")}
+                  lado={s.espera_aprobacion ? <Estado tono="acento">Espera aprobación</Estado> : <Estado tono={tonoDeEstado(s.estado)}>{ESTADOS_SALIDA[s.estado] ?? s.estado}</Estado>}
+                  onClick={() => abrir(s.id)} />
+              </li>
+            ))}
+          </ul>
+        )}
+      {elegida && <PanelSalida key={elegida.id} s={elegida} onCerrar={() => abrir(null)} alCambiar={cargar} />}
+    </>
+  );
+}
+
+function PanelSalida({ s, onCerrar, alCambiar }: { s: Salida; onCerrar: () => void; alCambiar: () => void }) {
+  const { ir } = useApp();
+  const { avisar, confirmar } = useAvisos();
+  const [ocupado, setOcupado] = useState(false);
+  const [conservados, setConservados] = useState<string[]>([]);
+  const descartada = s.estado === "descartada";
+
+  const descargar = async () => {
+    setOcupado(true);
+    try { const r = await api<{ ruta: string }>(`/salidas/${s.id}/descargar`, { body: {} }); avisar(`Guardado en ${r.ruta}`); }
+    catch (e) { avisar((e as Error).message, { tono: "error" }); }
+    setOcupado(false); alCambiar();
+  };
+  const descartar = async () => {
+    setOcupado(true);
     try {
-      await api(`/salidas/${id}/borrar-archivo`, { body: { confirmar: true } });
-      setMensaje({ id, texto: "Archivo borrado." });
-    } catch (e) { setError((e as Error).message); }
+      const r = await api<{ archivos: string[] }>(`/salidas/${s.id}/descartar`, { body: {} });
+      setConservados(r.archivos);
+      avisar(r.archivos.length ? "Descartada. El archivo se conserva en disco." : "Descartada. No se borró nada.");
+    } catch (e) { avisar((e as Error).message, { tono: "error" }); }
+    setOcupado(false); alCambiar();
+  };
+  const borrarArchivo = async () => {
+    if (!(await confirmar({ titulo: "¿Borrar el archivo definitivamente?", texto: "Se borra del disco y no se puede recuperar.", lista: conservados, boton: "Borrar archivo", peligro: true }))) return;
+    try { await api(`/salidas/${s.id}/borrar-archivo`, { body: { confirmar: true } }); setConservados([]); avisar("Archivo borrado"); }
+    catch (e) { avisar((e as Error).message, { tono: "error" }); }
   };
 
   return (
-    <section>
-      <div className="fila">
-        <label className="casilla"><input type="checkbox" checked={verDescartadas} onChange={(e) => setVerDescartadas(e.target.checked)} /> Ver descartadas</label>
+    <Panel tipo={`Salida · ${TIPOS_SALIDA[s.tipo] ?? s.tipo}`} onCerrar={onCerrar} pie={
+      <>
+        <Boton variante="primario" icono="descargar" cargando={ocupado} disabled={descartada} onClick={descargar}>Descargar</Boton>
+        <Boton disabled={ocupado || descartada || s.espera_aprobacion} onClick={descartar}
+          title={s.espera_aprobacion ? "Espera tu aprobación: apruébala o pide cambios." : undefined}>Descartar</Boton>
+      </>
+    }>
+      <div><h2>{s.titulo}</h2><p className="subtitulo">{[s.agente, s.video_tema && `«${s.video_tema}»`, fecha(s.creado)].filter(Boolean).join(" · ")}</p></div>
+      <div className="datos">
+        <Dato rotulo="Estado">{s.espera_aprobacion ? <Estado tono="acento">Espera aprobación</Estado> : <Estado tono={tonoDeEstado(s.estado)}>{ESTADOS_SALIDA[s.estado] ?? s.estado}</Estado>}</Dato>
+        <Dato rotulo="Versión">{s.version}</Dato>
       </div>
-      {error && <p className="error">{error}</p>}
-      {!lista ? <p className="tenue">Cargando…</p> : !lista.length ? <p className="tenue">Todavía no hay salidas.</p> : (
-        <ul className="lista-bandeja">
-          {lista.map((s) => (
-            <li key={s.id} className="elemento">
-              <div className="fila cabecera" role="button" tabIndex={0} onClick={() => setAbierta(abierta === s.id ? null : s.id)}
-                onKeyDown={(e) => e.key === "Enter" && setAbierta(abierta === s.id ? null : s.id)}>
-                <span className={`etiqueta ${s.estado}`}>{ESTADOS_SALIDA[s.estado] ?? s.estado}</span>
-                {s.espera_aprobacion && <span className="etiqueta esperando_aprobacion">Espera aprobación</span>}
-                <strong className="resumen-linea">{s.titulo}</strong>
-                <span className="tenue pequeño">v{s.version} · {s.tipo}{s.video_tema ? ` · «${s.video_tema}»` : ""}</span>
-                <span className="espacio" />
-                <span className="tenue pequeño">{fecha(s.creado)}</span>
-              </div>
-              {abierta === s.id && (
-                <div className="detalle">
-                  <VistaPrevia id={s.id} tipo={s.tipo} contenido={s.contenido} />
-                  <div className="fila">
-                    <button className="primario" disabled={s.estado === "descartada"} onClick={() => accion(s, "descargar")}>Descargar</button>
-                    <button disabled={s.estado === "descartada" || s.espera_aprobacion} onClick={() => accion(s, "descartar")}
-                      title={s.espera_aprobacion ? "Espera tu aprobación: apruébala o recházala." : undefined}>Descartar</button>
-                    {s.ruta_descarga && <span className="tenue pequeño">Última descarga: {s.ruta_descarga}</span>}
-                  </div>
-                  {mensaje?.id === s.id && (
-                    <div className="fila">
-                      <span className="ok">{mensaje.texto}</span>
-                      {mensaje.archivos?.map((a) => <code key={a} className="pequeño">{a}</code>)}
-                      {!!mensaje.archivos?.length && <button onClick={() => borrarArchivo(s.id, mensaje.archivos!)}>Borrar también el archivo…</button>}
-                    </div>
-                  )}
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
+      <VistaPrevia id={s.id} tipo={s.tipo} contenido={s.contenido} />
+      <p className="tenue pequeño">Descargar crea el archivo en la carpeta de descargas de las salidas. Descartar no borra nada del disco.</p>
+      {!!conservados.length && (
+        <div className="caja-situacion tono-neutro">
+          <span className="espacio">El archivo sigue en disco.</span>
+          <Boton variante="peligro" pequeño icono="papelera" onClick={borrarArchivo}>Borrar también el archivo…</Boton>
+        </div>
       )}
-    </section>
+      {s.hilo_id && <Boton variante="fantasma" icono="conversaciones" className="alinear-inicio" onClick={() => ir(`conversaciones/${s.hilo_id}`)}>Ver la conversación del equipo</Boton>}
+      <DetallesTecnicos>
+        {s.etapa && <span>Etapa: {s.etapa}</span>}
+        <span>Última descarga: {s.ruta_descarga ?? "nunca"}</span>
+        {s.ruta_medio && <span>Archivo de medio: {s.ruta_medio}</span>}
+        <span>Identificador: {s.id}</span>
+      </DetallesTecnicos>
+    </Panel>
   );
 }

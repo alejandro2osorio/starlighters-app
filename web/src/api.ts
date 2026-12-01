@@ -1,9 +1,14 @@
 export async function api<T = unknown>(ruta: string, opciones: { method?: string; body?: unknown } = {}): Promise<T> {
-  const r = await fetch(`/api${ruta}`, {
-    method: opciones.method ?? (opciones.body === undefined ? "GET" : "POST"),
-    headers: opciones.body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: opciones.body === undefined ? undefined : JSON.stringify(opciones.body),
-  });
+  let r: Response;
+  try {
+    r = await fetch(`/api${ruta}`, {
+      method: opciones.method ?? (opciones.body === undefined ? "GET" : "POST"),
+      headers: opciones.body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: opciones.body === undefined ? undefined : JSON.stringify(opciones.body),
+    });
+  } catch {
+    throw new Error("No hay conexión con la app. Revisa que siga abierta en esta PC");
+  }
   const datos = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((datos as { error?: string }).error ?? `Error ${r.status}`);
   return datos as T;
@@ -88,4 +93,26 @@ export const lineas = (t: string | null | undefined) => (t ?? "").split(/\r?\n/)
 
 export const ESTADOS: Record<string, string> = {
   libre: "Libre", trabajando: "Trabajando", esperando: "Esperando", sin_herramienta: "Sin herramienta",
+};
+
+/** Conector del catálogo tal como lo lista el servidor (1C). */
+export interface PermisoConector { agente_id: number; nombre: string; tope: number | null; exige_aprobacion: number }
+export interface Conector {
+  id: number; clave: string; nombre: string; tipo: string; ordenes: string[];
+  activado: boolean; futuro: boolean; pesado: boolean; uso_comercial: "si" | "no" | "por_verificar"; nota_licencia: string; costo_mes?: number;
+  deteccion: { instalado: boolean; detalle: string; version?: string; extra?: Record<string, unknown> };
+  instrucciones: string[]; campos_config: { clave: string; etiqueta: string; ayuda?: string }[];
+  config: Record<string, string>; permisos: PermisoConector[]; usos: { n: number; ultimo: string | null };
+}
+export interface TareaCola {
+  id: number; titulo: string; conector: string; estado: string; limiteMs: number;
+  creada: string; inicio?: string; duracionMs?: number; resumen?: string; error?: string; archivos?: string[];
+}
+export const TIPOS_CONECTOR: Record<string, string> = {
+  montaje: "Montaje y render de video", voz: "Voz", subtitulos: "Subtítulos", imagen: "Imágenes",
+  video: "Video", busqueda: "Búsqueda", publicacion: "Publicación",
+};
+export const LICENCIAS: Record<string, string> = { si: "Uso comercial: sí", no: "Uso comercial: no", por_verificar: "Uso comercial: por verificar" };
+export const ESTADOS_COLA: Record<string, string> = {
+  en_espera: "En espera", en_curso: "En curso", hecha: "Hecha", error: "Error", cancelada: "Cancelada", tiempo_agotado: "Tiempo agotado",
 };
