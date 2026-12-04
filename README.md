@@ -31,5 +31,8 @@ Tema oscuro con menú plegable, chat de ancho ajustable y panel de detalle. Ctrl
 ## Datos
 La base de datos se crea en `%APPDATA%\StarlightersApp\starlighters.db` (se cambia con `STARLIGHTERS_DATA_DIR`). Nada se guarda en este repositorio.
 
+## Gestión de datos
+En Producción, Conversaciones y Bandeja → Salidas: selección múltiple, **Archivar** (se deshace; filtro «Archivados» para ver y restaurar) y **Borrar…** definitivo (dice cuántos elementos caen y pide confirmar). El chat tiene «Borrar conversación». En Ajustes → Datos: chats por agente, **Reiniciar datos de prueba** (escribiendo BORRAR) y el registro de lo borrado (tabla `borrados`). Nada en curso se archiva ni se borra: primero se cancela. `gastos` y `aprobaciones` no se tocan nunca: si algo borrado sigue referenciado por ellas, su fila queda vacía y oculta («eliminado»). Los archivos solo se borran si se marca la casilla, y solo dentro de la carpeta de salidas.
+
 ## Pruebas
 `pnpm test` y `pnpm typecheck`.

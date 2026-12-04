@@ -5,6 +5,7 @@ import { useAvisos } from "../ui/avisos";
 import { Boton, Buscador, Cargando, Encabezado, ErrorVista, Estado, Etiqueta, MensajeError, Vacio } from "../ui/componentes";
 import { Icono, type NombreIcono } from "../ui/iconos";
 import { normalizar } from "../ui/useLista";
+import { ChatsDatos, RegistroBorrados, ReiniciarDatos } from "./AjustesDatos";
 
 type ClaveAjuste = keyof Ajustes;
 interface Item { id: string; titulo: string; ayuda: string; palabras?: string; render: () => ReactNode }
@@ -76,6 +77,14 @@ export function AjustesPantalla() {
       { id: "ruta-fichas", titulo: "Archivo de fichas para importar", ayuda: "Solo se lee; nunca se escribe en él.", palabras: "fichas importar archivo ruta",
         render: () => <CampoAjuste valor={aj.ruta_fichas} etiqueta="Archivo de fichas" guardar={(v) => guardar({ ruta_fichas: v })} /> },
     ] },
+    { id: "datos", nombre: "Datos", icono: "datos", items: [
+      { id: "chats", titulo: "Chats con agentes", ayuda: "Borra la conversación de uno o varios agentes. El gasto de esas respuestas se conserva.", palabras: "borrar chat conversacion limpiar",
+        render: () => <ChatsDatos /> },
+      { id: "reiniciar", titulo: "Reiniciar datos de prueba", ayuda: "Limpia videos, conversaciones, mensajes, chats y salidas. Conserva agentes, ajustes, conectores, permisos, gastos y aprobaciones. No se puede deshacer.", palabras: "borrar limpiar reiniciar prueba datos reset",
+        render: () => <ReiniciarDatos /> },
+      { id: "registro", titulo: "Registro de lo borrado", ayuda: "Qué se borró, cuándo y cuántos elementos.", palabras: "registro borrados historial limpieza",
+        render: () => <RegistroBorrados /> },
+    ] },
     { id: "copia", nombre: "Copia de seguridad e idioma", icono: "archivo", items: [
       { id: "exportar", titulo: "Exportar copia", ayuda: "Guardar una copia de la base de datos.", palabras: "backup copia exportar", render: () => <Etiqueta tono="apagado">Pronto</Etiqueta> },
       { id: "restaurar", titulo: "Restaurar copia", ayuda: "Volver a una copia guardada.", palabras: "backup copia restaurar", render: () => <Etiqueta tono="apagado">Pronto</Etiqueta> },
@@ -88,7 +97,7 @@ export function AjustesPantalla() {
 
   return (
     <div className="pantalla">
-      <Encabezado titulo="Ajustes" descripcion="Motor, gasto, frenos y carpetas. Cada cambio se puede deshacer." />
+      <Encabezado titulo="Ajustes" descripcion="Motor, gasto, frenos, carpetas y datos. Los cambios de ajustes se pueden deshacer." />
       <div className="barra-lista">
         <Buscador valor={q} onChange={setQ} placeholder="Buscar un ajuste (por ejemplo: tope, clave, carpeta)" />
         <span className="espacio" />

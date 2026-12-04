@@ -137,6 +137,25 @@ export class Flujo {
     return { ok: true };
   }
 
+  /**
+   * Gestión de datos: cancela un hilo suelto (una orden, no una etapa de video). Sus turnos se quitan,
+   * sus tareas abiertas quedan bloqueadas y sus aprobaciones pendientes se cancelan. Lo generado se conserva.
+   */
+  cancelarHilo(hilo: number) {
+    const raiz = this.db.prepare("SELECT id, video_id, estado FROM tareas WHERE id = ? AND hilo_id = id AND eliminado IS NULL").get(hilo) as
+      | { id: number; video_id: number | null; estado: string } | undefined;
+    if (!raiz) throw new ErrorAprobacion("Hilo no encontrado.", 404);
+    if (raiz.video_id !== null) throw new ErrorAprobacion("Este hilo es una etapa de un video: cancela el video en Producción.");
+    const tareas = (this.db.prepare("SELECT id FROM tareas WHERE hilo_id = ?").all(hilo) as { id: number }[]).map((t) => t.id);
+    for (const s of abiertas(this.db).filter((x) => x.tarea_id !== null && tareas.includes(x.tarea_id))) {
+      registrarDecision(this.db, s, "cancelada", "Hilo cancelado por el dueño", `Cancelada la aprobación «${this.nombrePunto(s)}»: cancelaste el hilo #${hilo}.`);
+    }
+    this.mensajeria.cerrarHilo(hilo);
+    this.db.prepare(`UPDATE tareas SET estado = 'bloqueada', actualizado = datetime('now')
+      WHERE hilo_id = ? AND estado IN ('pendiente','en_curso','devuelta','esperando_aprobacion')`).run(hilo);
+    return { ok: true };
+  }
+
   /** Parar todo: detiene la mensajería y cancela también lo que esperaba aprobación, con aviso en la Bandeja. */
   parar() {
     const r = this.mensajeria.parar();
@@ -284,8 +303,10 @@ export class Flujo {
 
   // ---------- Consultas ----------
 
-  listarVideos() {
-    const videos = this.db.prepare(`SELECT v.*, c.nombre AS canal FROM videos v JOIN canales c ON c.id = v.canal_id ORDER BY v.id DESC LIMIT 100`)
+  /** Videos visibles: los activos o, con archivados = true, los archivados. Los eliminados nunca. */
+  listarVideos(archivados = false) {
+    const videos = this.db.prepare(`SELECT v.*, c.nombre AS canal FROM videos v JOIN canales c ON c.id = v.canal_id
+      WHERE v.eliminado IS NULL AND v.archivado IS ${archivados ? "NOT NULL" : "NULL"} ORDER BY v.id DESC LIMIT ${archivados ? 300 : 100}`)
       .all() as unknown as (FilaVideo & { canal: string })[];
     return videos.map((v) => ({
       ...v,

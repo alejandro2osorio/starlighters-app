@@ -25,7 +25,7 @@ export interface FilaSalida {
 const EXT: Record<string, string> = { texto: ".txt", informe: ".txt", imagen: ".png", audio: ".wav", video: ".mp4" };
 
 export function leerSalida(db: DatabaseSync, id: number): FilaSalida {
-  const s = db.prepare("SELECT * FROM salidas WHERE id = ?").get(id) as FilaSalida | undefined;
+  const s = db.prepare("SELECT * FROM salidas WHERE id = ? AND eliminado IS NULL").get(id) as FilaSalida | undefined;
   if (!s) throw new ErrorSalida("Salida no encontrada.", 404);
   return s;
 }
@@ -45,13 +45,13 @@ export function esperaAprobacion(db: DatabaseSync, salidaId: number) {
   return filas.some((f) => ABIERTA.includes(f.e));
 }
 
-export function listarSalidas(db: DatabaseSync, incluirDescartadas: boolean) {
+export function listarSalidas(db: DatabaseSync, incluirDescartadas: boolean, archivadas = false) {
   return (db.prepare(`
-    SELECT s.id, s.tipo, s.titulo, s.contenido, s.ruta_medio, s.version, s.estado, s.creado, s.ruta_descarga, s.video_id,
+    SELECT s.id, s.tipo, s.titulo, s.contenido, s.ruta_medio, s.version, s.estado, s.creado, s.ruta_descarga, s.video_id, s.archivado,
       s.tarea_id, a.nombre AS agente, v.tema AS video_tema, t.hilo_id, t.etapa
     FROM salidas s LEFT JOIN agentes a ON a.id = s.agente_id LEFT JOIN videos v ON v.id = s.video_id
     LEFT JOIN tareas t ON t.id = s.tarea_id
-    ${incluirDescartadas ? "" : "WHERE s.estado <> 'descartada'"}
+    WHERE s.eliminado IS NULL AND s.archivado IS ${archivadas ? "NOT NULL" : "NULL"} ${incluirDescartadas || archivadas ? "" : "AND s.estado <> 'descartada'"}
     ORDER BY s.id DESC LIMIT 300`).all() as (Record<string, unknown> & { id: number })[])
     .map((s) => ({ ...s, espera_aprobacion: esperaAprobacion(db, s.id) }));
 }
@@ -91,7 +91,8 @@ export function descartar(db: DatabaseSync, id: number) {
   return { ok: true, archivos: archivosDe(db, s) };
 }
 
-function archivosDe(db: DatabaseSync, s: FilaSalida) {
+/** Archivos de una salida que existen dentro de la carpeta de salidas (descarga y medio). */
+export function archivosDe(db: DatabaseSync, s: Pick<FilaSalida, "ruta_descarga" | "ruta_medio">) {
   return [s.ruta_descarga, s.ruta_medio].map((r) => dentroDeSalidas(db, r)).filter((r): r is string => !!r && existsSync(r));
 }
 

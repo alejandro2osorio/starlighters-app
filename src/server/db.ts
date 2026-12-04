@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { carpetaDeDatos } from "./datos.js";
 import {
-  AUDITORIA_APROBACIONES, COLUMNAS_1B, definicionAprobaciones, definicionConectores, definicionTareas, ESQUEMA,
+  AUDITORIA_APROBACIONES, COLUMNAS_1B, definicionAprobaciones, definicionConectores, definicionTareas, ESQUEMA, REGISTRO_BORRADOS,
 } from "./esquema.js";
 
 /**
@@ -101,5 +101,10 @@ function migrar(db: DatabaseSync) {
     }
   }
   db.exec(`CREATE INDEX IF NOT EXISTS idx_tareas_hilo ON tareas(hilo_id);
-    CREATE INDEX IF NOT EXISTS idx_mensajes_para ON mensajes(para, leido);`);
+    CREATE INDEX IF NOT EXISTS idx_mensajes_para ON mensajes(para, leido);
+    CREATE INDEX IF NOT EXISTS idx_gastos_tarea ON gastos(tarea_id);
+    CREATE INDEX IF NOT EXISTS idx_gastos_chat ON gastos(chat_id);
+    CREATE INDEX IF NOT EXISTS idx_aprobaciones_video ON aprobaciones(video_id);`);
+  // Gestión de datos: solo se añaden columnas y una tabla; ninguna fila existente cambia.
+  db.exec(REGISTRO_BORRADOS);
 }

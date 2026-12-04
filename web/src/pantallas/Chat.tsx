@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { api, fecha, usd, type MensajeChat } from "../api";
 import { useApp } from "../estructura/base";
 import { Avatar, Boton, BotonIcono, Cargando, MensajeError, Vacio } from "../ui/componentes";
 import { Icono } from "../ui/iconos";
 import { normalizar } from "../ui/useLista";
+import { useAccionesDatos } from "../ui/datos";
 
 export const ANCHO_CHAT = { min: 300, max: 640, inicial: 380 };
 
@@ -27,12 +28,12 @@ export function Chat({ agenteId, elegir, ancho, setAncho, cerrar }: {
   const activos = agentes.filter((a) => a.activo);
   const agente = agentes.find((a) => a.id === agenteId) ?? null;
 
-  useEffect(() => {
-    setError("");
+  const recargar = useCallback(() => {
     if (agenteId === null) { setMensajes([]); return; }
-    setMensajes(null);
     api<MensajeChat[]>(`/agentes/${agenteId}/chat`).then(setMensajes).catch((e) => { setMensajes([]); setError(e.message); });
   }, [agenteId]);
+  useEffect(() => { setError(""); setMensajes(agenteId === null ? [] : null); recargar(); }, [recargar, agenteId]);
+  const datos = useAccionesDatos("chats", recargar);
   useEffect(() => { fin.current?.scrollIntoView({ block: "end" }); }, [mensajes, enviando]);
 
   const enviar = async () => {
@@ -86,6 +87,10 @@ export function Chat({ agenteId, elegir, ancho, setAncho, cerrar }: {
           </span>
           <Icono nombre="abajo" tamaño={16} className="muy-tenue" />
         </button>
+        {agente && !!mensajes?.length && (
+          <BotonIcono icono="papelera" etiqueta={`Borrar la conversación con ${agente.nombre}`} disabled={enviando || datos.ocupado}
+            onClick={() => datos.borrar([agente.id])} />
+        )}
         <BotonIcono icono="cerrar" etiqueta="Ocultar chat" onClick={cerrar} />
         {selector && <SelectorAgente actual={agenteId} cerrar={() => setSelector(false)}
           elegir={(id) => { elegir(id); setSelector(false); setTimeout(() => entrada.current?.focus(), 0); }} />}
