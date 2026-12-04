@@ -49,16 +49,18 @@ export interface Solicitud {
   video_id: number | null; video_tema: string | null; hilo_id: number | null; costo: number; costo_actual: number; detalle: string | null;
   salida_id: number | null; salida_titulo: string | null; salida_tipo: string | null; salida_contenido: string | null;
   salida_version: number | null; devoluciones: number | null; max_devoluciones: number;
+  video_eliminado?: number; salida_eliminada?: number;
 }
 
 export interface Salida {
   id: number; tipo: "texto" | "imagen" | "audio" | "video" | "informe"; titulo: string; contenido: string | null;
   ruta_medio: string | null; version: number; estado: string; creado: string; ruta_descarga: string | null;
   agente: string | null; video_tema: string | null; hilo_id: number | null; etapa: string | null; espera_aprobacion: boolean;
+  archivado: string | null;
 }
 
 export interface Video {
-  id: number; tema: string; canal: string; etapa_actual: string; estado: string; costo: number; creado: string;
+  id: number; tema: string; canal: string; etapa_actual: string; estado: string; costo: number; creado: string; archivado: string | null;
   etapas: { clave: string; nombre: string; estado: string; hilo?: number | null }[];
 }
 
@@ -116,3 +118,27 @@ export const LICENCIAS: Record<string, string> = { si: "Uso comercial: sí", no:
 export const ESTADOS_COLA: Record<string, string> = {
   en_espera: "En espera", en_curso: "En curso", hecha: "Hecha", error: "Error", cancelada: "Cancelada", tiempo_agotado: "Tiempo agotado",
 };
+
+/* ---- Gestión de datos ---- */
+export type ClaseDatos = "videos" | "hilos" | "salidas" | "chats";
+export interface ConteoDatos { videos: number; hilos: number; tareas: number; mensajes: number; salidas: number; chats: number }
+export interface BloqueoDatos { id: number; nombre: string; motivo: string }
+export interface PreviaBorrado { conteo: ConteoDatos; archivos: number; nombres: string[]; bloqueados: BloqueoDatos[] }
+export interface ResumenReinicio {
+  borra: ConteoDatos;
+  conserva: { agentes: number; conectores: number; permisos: number; gastos: number; aprobaciones: number; ajustes: number };
+  motivos: string[];
+}
+export interface EntradaBorrado { id: number; fecha: string; que: string; cantidad: number; detalle: string | null }
+export interface ChatAgente { id: number; nombre: string; cargo: string; mensajes: number; ultimo: string | null }
+
+/** «3 videos, 1 conversación y 12 mensajes»: lo que se verá afectado, en una frase. */
+export function fraseConteo(c: Partial<ConteoDatos> & { archivos?: number }) {
+  const nombres: [keyof ConteoDatos, string, string][] = [
+    ["videos", "video", "videos"], ["hilos", "conversación", "conversaciones"], ["tareas", "tarea", "tareas"],
+    ["mensajes", "mensaje", "mensajes"], ["salidas", "salida", "salidas"], ["chats", "mensaje de chat", "mensajes de chat"],
+  ];
+  const partes = nombres.filter(([k]) => (c[k] ?? 0) > 0).map(([k, uno, varios]) => `${c[k]} ${c[k] === 1 ? uno : varios}`);
+  if (!partes.length) return "nada";
+  return partes.length === 1 ? partes[0] : `${partes.slice(0, -1).join(", ")} y ${partes.at(-1)}`;
+}

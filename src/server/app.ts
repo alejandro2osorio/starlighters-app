@@ -16,6 +16,7 @@ import { CLAVE_ANTHROPIC, credencialesDelSistema, type Credenciales } from "./cr
 import { TABLAS } from "./esquema.js";
 import { Conectores } from "./conectores/registro.js";
 import { gastoDelMes } from "./gastos.js";
+import { GestionDatos } from "./gestionDatos.js";
 import { prepararImportacion, type Borrador } from "./importar.js";
 import { ProveedorAnthropicApi } from "./llm/anthropicApi.js";
 import { MODELOS } from "./llm/precios.js";
@@ -49,11 +50,14 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
   app.decorate("flujo", flujo);
   app.decorate("conectores", conectores);
   const preparaciones = new Map<string, { creado: number; borradores: Borrador[] }>();
+  /** Agentes con una pregunta de chat esperando al motor: su chat no se borra mientras tanto. */
+  const chatsEnCurso = new Set<number>();
+  const datos = new GestionDatos(db, mensajeria, chatsEnCurso, conectores);
 
-  app.setErrorHandler((err: Error & { estado?: number; statusCode?: number }, _req, reply) => {
+  app.setErrorHandler((err: Error & { estado?: number; statusCode?: number; bloqueados?: unknown[] }, _req, reply) => {
     const estado = err.estado ?? err.statusCode ?? 500;
     if (estado >= 500 && !(err instanceof ErrorMotor)) console.error(err);
-    reply.status(estado).send({ error: err.message });
+    reply.status(estado).send(err.bloqueados?.length ? { error: err.message, bloqueados: err.bloqueados } : { error: err.message });
   });
   const fallo = (reply: FastifyReply, estado: number, error: string) => reply.status(estado).send({ error });
   const idDe = (p: unknown) => Number((p as { id: string }).id);
@@ -142,7 +146,7 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
 
   // ---- Chat por agente ----
   app.get("/api/agentes/:id/chat", async (req) =>
-    db.prepare("SELECT id, rol, tipo, contenido, costo, fecha FROM chats WHERE agente_id = ? ORDER BY id").all(idDe(req.params)));
+    db.prepare("SELECT id, rol, tipo, contenido, costo, fecha FROM chats WHERE agente_id = ? AND eliminado IS NULL ORDER BY id").all(idDe(req.params)));
 
   app.post("/api/agentes/:id/chat", async (req, reply) => {
     const b = (req.body ?? {}) as { tipo?: string; contenido?: string };
@@ -150,7 +154,14 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
     if (b.tipo !== "pregunta" && b.tipo !== "orden") return fallo(reply, 400, "Elige Pregunta u Orden.");
     if (!contenido) return fallo(reply, 400, "Escribe un mensaje.");
     if (contenido.length > 8000) return fallo(reply, 400, "El mensaje es demasiado largo (máximo 8000 caracteres).");
-    return chatear(db, motor(), idDe(req.params), b.tipo, contenido);
+    const id = idDe(req.params);
+    const m = motor();
+    chatsEnCurso.add(id);
+    try {
+      return await chatear(db, m, id, b.tipo, contenido);
+    } finally {
+      chatsEnCurso.delete(id);
+    }
   });
 
   // ---- Importar agentes (vista previa y luego guardar) ----
@@ -283,7 +294,7 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
   }));
 
   // ---- Flujo y aprobaciones (1E) ----
-  app.get("/api/videos", async () => flujo.listarVideos());
+  app.get("/api/videos", async (req) => flujo.listarVideos((req.query as { archivados?: string }).archivados === "1"));
 
   app.post("/api/videos", async (req, reply) => {
     const b = (req.body ?? {}) as { tema?: unknown; canal?: unknown };
@@ -320,7 +331,10 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
   });
 
   // ---- Salidas: vista previa, Descargar y Descartar (1E) ----
-  app.get("/api/salidas", async (req) => listarSalidas(db, (req.query as { descartadas?: string }).descartadas === "1"));
+  app.get("/api/salidas", async (req) => {
+    const q = req.query as { descartadas?: string; archivadas?: string };
+    return listarSalidas(db, q.descartadas === "1", q.archivadas === "1");
+  });
 
   app.get("/api/salidas/:id/medio", async (req, reply) => {
     const s = leerSalida(db, idDe(req.params));
@@ -380,18 +394,19 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
     return mensajeria.responder(idDe(req.params), contenido);
   });
 
-  // Conversaciones: hilos entre agentes, solo lectura.
-  app.get("/api/hilos", async () => db.prepare(`
-    SELECT h.id, h.titulo, h.estado, h.creado, h.actualizado, a.nombre AS agente,
+  // Conversaciones: hilos entre agentes (lectura; archivar y borrar van por /api/datos).
+  app.get("/api/hilos", async (req) => db.prepare(`
+    SELECT h.id, h.titulo, h.estado, h.creado, h.actualizado, a.nombre AS agente, h.video_id, v.tema AS video_tema, h.archivado,
       (SELECT COUNT(*) FROM mensajes m JOIN tareas t ON t.id = m.tarea_id WHERE t.hilo_id = h.id AND m.de <> ?) AS mensajes,
       (SELECT COALESCE(SUM(COALESCE(g.real, g.estimado)), 0) FROM gastos g JOIN tareas t ON t.id = g.tarea_id WHERE t.hilo_id = h.id) AS costo,
       (SELECT GROUP_CONCAT(DISTINCT x.nombre) FROM tareas t JOIN agentes x ON x.id = t.agente_id WHERE t.hilo_id = h.id) AS agentes
-    FROM tareas h LEFT JOIN agentes a ON a.id = h.agente_id
-    WHERE h.id = h.hilo_id ORDER BY h.id DESC LIMIT 200`).all(SISTEMA));
+    FROM tareas h LEFT JOIN agentes a ON a.id = h.agente_id LEFT JOIN videos v ON v.id = h.video_id
+    WHERE h.id = h.hilo_id AND h.eliminado IS NULL AND h.archivado IS ${(req.query as { archivados?: string }).archivados === "1" ? "NOT NULL" : "NULL"}
+    ORDER BY h.id DESC LIMIT 200`).all(SISTEMA));
 
   app.get("/api/hilos/:id", async (req, reply) => {
     const id = idDe(req.params);
-    const hilo = db.prepare("SELECT id, titulo, estado, creado FROM tareas WHERE id = ? AND hilo_id = id").get(id);
+    const hilo = db.prepare("SELECT id, titulo, estado, creado, video_id, archivado FROM tareas WHERE id = ? AND hilo_id = id AND eliminado IS NULL").get(id);
     if (!hilo) return fallo(reply, 404, "Hilo no encontrado.");
     const tareas = db.prepare(`
       SELECT t.id, t.titulo, t.estado, t.intentos, t.costo, t.creado, t.actualizado,
@@ -405,6 +420,40 @@ export async function crearServidor(db: DatabaseSync, deps: Dependencias = {}) {
       WHERE t.hilo_id = ? ORDER BY m.id`).all(id);
     return { hilo, tareas, mensajes, tipos: TIPOS_MENSAJE };
   });
+
+  app.post("/api/hilos/:id/cancelar", async (req) => flujo.cancelarHilo(idDe(req.params)));
+
+  // ---- Gestión de datos: archivar, restaurar, borrar y reiniciar los datos de prueba ----
+  // Nunca toca gastos ni aprobaciones; nada en curso se archiva ni se borra.
+  app.post("/api/datos/archivar", async (req) => {
+    const { clase, ids } = GestionDatos.validar(req.body, true);
+    return datos.archivar(clase, ids);
+  });
+
+  app.post("/api/datos/restaurar", async (req) => {
+    const { clase, ids } = GestionDatos.validar(req.body, true);
+    return datos.restaurar(clase, ids);
+  });
+
+  app.post("/api/datos/previa", async (req) => {
+    const { clase, ids } = GestionDatos.validar(req.body);
+    return datos.previa(clase, ids);
+  });
+
+  app.post("/api/datos/borrar", async (req) => {
+    const { clase, ids } = GestionDatos.validar(req.body);
+    const b = req.body as { confirmar?: unknown; borrar_archivos?: unknown };
+    return datos.borrar(clase, ids, { confirmar: b.confirmar === true, borrarArchivos: b.borrar_archivos === true });
+  });
+
+  app.get("/api/datos/resumen", async () => datos.resumenReinicio());
+
+  app.post("/api/datos/reiniciar", async (req) =>
+    datos.reiniciar(String((req.body as { confirmacion?: unknown } | null)?.confirmacion ?? "")));
+
+  app.get("/api/datos/registro", async () => datos.registro());
+
+  app.get("/api/datos/chats", async () => datos.chatsPorAgente());
 
   // ---- Gastos ----
   app.get("/api/gastos", async () => ({

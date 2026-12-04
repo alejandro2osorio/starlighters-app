@@ -115,8 +115,9 @@ export function listarSolicitudes(db: DatabaseSync, cual: "abiertas" | "historia
       (SELECT d.nota FROM aprobaciones d WHERE d.solicitud_id = s.id ORDER BY d.id DESC LIMIT 1) AS nota,
       (SELECT d.fecha FROM aprobaciones d WHERE d.solicitud_id = s.id ORDER BY d.id DESC LIMIT 1) AS fecha_decision,
       a.nombre AS pide, (SELECT z.nombre FROM agentes z WHERE z.id = x.agente_id) AS autor, c.nombre AS conector, v.tema AS video_tema, v.estado AS video_estado,
+      v.eliminado IS NOT NULL AS video_eliminado, x.eliminado IS NOT NULL AS salida_eliminada,
       x.titulo AS salida_titulo, x.tipo AS salida_tipo, x.contenido AS salida_contenido, x.version AS salida_version,
-      x.estado AS salida_estado, t.hilo_id
+      x.estado AS salida_estado, CASE WHEN t.eliminado IS NULL THEN t.hilo_id END AS hilo_id
     FROM aprobaciones s
     LEFT JOIN agentes a ON a.id = s.agente_id LEFT JOIN conectores c ON c.id = s.conector_id
     LEFT JOIN videos v ON v.id = s.video_id LEFT JOIN salidas x ON x.id = s.salida_id

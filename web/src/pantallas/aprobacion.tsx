@@ -18,7 +18,7 @@ export type Accion = "aprobar" | "rechazar" | "pausar" | "reanudar";
 export const abierta = (s: Solicitud) => s.estado === "pendiente" || s.estado === "reanudada" || s.estado === "pausada";
 export const tituloSolicitud = (s: Solicitud) => s.tipo === "punto" ? `Aprobar ${s.punto_nombre}` : `Uso de ${s.conector ?? s.punto}`;
 export const subSolicitud = (s: Solicitud) =>
-  [s.video_tema && `«${s.video_tema}»`, s.pide && `lo pide ${s.pide}`, `${usd(s.costo_actual)} hasta ahora`].filter(Boolean).join(" · ");
+  [s.video_tema && `«${s.video_tema}»${s.video_eliminado ? " (video eliminado)" : ""}`, s.pide && `lo pide ${s.pide}`, `${usd(s.costo_actual)} hasta ahora`].filter(Boolean).join(" · ");
 
 /** Qué pasa si se aprueba: el texto de la confirmación. */
 export function consecuenciaAprobar(s: Solicitud) {
@@ -91,7 +91,7 @@ export function PanelAprobacion({ s, onCerrar, alDecidir }: { s: Solicitud; onCe
       )}>
       <div>
         <h2>{tituloSolicitud(s)}</h2>
-        <p className="subtitulo">{s.video_tema ? `Video «${s.video_tema}» · ` : ""}{fecha(s.fecha)}</p>
+        <p className="subtitulo">{s.video_tema ? `Video «${s.video_tema}»${s.video_eliminado ? " (video eliminado)" : ""} · ` : ""}{fecha(s.fecha)}</p>
       </div>
       <div className="datos">
         <Dato rotulo="Estado"><Estado tono={tonoDeEstado(s.estado)}>{ESTADOS_SOLICITUD[s.estado] ?? s.estado}</Estado></Dato>
@@ -100,7 +100,8 @@ export function PanelAprobacion({ s, onCerrar, alDecidir }: { s: Solicitud; onCe
         {s.devoluciones !== null && <Dato rotulo="Cambios pedidos">{s.devoluciones} de {s.max_devoluciones}</Dato>}
       </div>
       {s.punto === "publicacion" && esAbierta && <p className="nota-suave">Aprobar no sube nada todavía: el conector de YouTube está desactivado.</p>}
-      {s.salida_id && (
+      {s.salida_id && !!s.salida_eliminada && <p className="tenue pequeño">La salida se eliminó; el registro de esta aprobación se conserva.</p>}
+      {s.salida_id && !s.salida_eliminada && (
         <div className="apilado">
           <div className="rotulo-seccion">Vista previa{s.salida_version && s.salida_version > 1 ? ` · versión ${s.salida_version}` : ""}</div>
           {s.salida_titulo && <p className="tenue pequeño">{s.salida_titulo}</p>}

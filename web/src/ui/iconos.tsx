@@ -30,6 +30,8 @@ const TRAZOS = {
   descargar: "M12 4v12M7 11l5 5 5-5M4 20h16",
   subir: "M12 16V4M7 9l5-5 5 5M4 20h16",
   papelera: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
+  archivar: "M3 4h18v4H3zM5 8v12h14V8M10 12h4",
+  datos: "M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
   enviar: "M4 12 20 4l-6 16-3-7z",
   pregunta: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2-3 4M12 17v.5",
   ordenar: "M5 21V4h11l-2 4 2 4H5",

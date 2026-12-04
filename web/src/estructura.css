@@ -127,7 +127,7 @@ button.enlace:hover:not(:disabled) { background: none; border: 0; color: var(--t
 
 /* Selección múltiple */
 .fila-con-casilla { display: flex; align-items: center; gap: 2px; }
-.fila-con-casilla > .fila-lista { flex: 1; min-width: 0; }
+.fila-con-casilla > .fila-lista, .fila-con-casilla > .fila-video, .fila-con-casilla > .fila-hilo { flex: 1; min-width: 0; }
 .casilla-fila { flex: none; padding: 12px 2px 12px 10px; cursor: pointer; }
 .marcar-todas { padding: 0 12px; font-size: 13px; color: var(--tenue); }
 .barra-seleccion { position: sticky; top: 8px; z-index: 3; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px 10px 16px; border-radius: 14px; background: #1b1830; border: 1px solid var(--acento-borde); box-shadow: 0 12px 32px rgba(0, 0, 0, .35); animation: subir .14s ease; }

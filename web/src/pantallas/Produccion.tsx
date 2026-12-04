@@ -7,6 +7,7 @@ import {
 } from "../ui/componentes";
 import { Icono, type NombreIcono } from "../ui/iconos";
 import { useLista } from "../ui/useLista";
+import { BarraSeleccionDatos, CasillaFila, ChipArchivados, MarcarTodas, useAccionesDatos, useSeleccion } from "../ui/datos";
 import { ETAPAS, PanelAprobacion } from "./aprobacion";
 
 /* ------------------------------------------------------------------ */
@@ -73,10 +74,12 @@ export function Produccion() {
   const { version, ruta, reemplazar, nuevoVideo } = useApp();
   const [videos, setVideos] = useState<Video[] | null>(null);
   const [error, setError] = useState("");
+  const [archivados, setArchivados] = useState(false);
   const cargar = useCallback(() => {
-    api<Video[]>("/videos").then((v) => { setVideos(v); setError(""); }).catch((e) => setError(e.message));
-  }, []);
+    api<Video[]>(`/videos${archivados ? "?archivados=1" : ""}`).then((v) => { setVideos(v); setError(""); }).catch((e) => setError(e.message));
+  }, [archivados]);
   useEffect(() => { cargar(); }, [cargar, version]);
+  const cambiarVista = (v: boolean) => { setVideos(null); setArchivados(v); reemplazar("produccion"); };
 
   const l = useLista<Video, Filtro, "recientes" | "costo" | "tema">(videos, {
     texto: (v) => `${v.tema} ${v.canal}`,
@@ -93,6 +96,10 @@ export function Produccion() {
 
   const seleccion = ruta.partes[0] ? Number(ruta.partes[0]) : null;
   const elegido = videos?.find((v) => v.id === seleccion) ?? null;
+  const sel = useSeleccion(l.visibles, archivados);
+  const datos = useAccionesDatos("videos", cargar);
+  const ids = sel.elegidos.map((v) => v.id);
+  const tras = (ok: boolean) => { if (ok) { sel.limpiar(); if (seleccion && ids.includes(seleccion)) reemplazar("produccion"); } };
 
   return (
     <div className="pantalla">
@@ -106,21 +113,37 @@ export function Produccion() {
           { valor: "curso", texto: "Trabajando", n: l.conteos.curso }, { valor: "detenidos", texto: "Detenidos", n: l.conteos.detenidos },
           { valor: "cerrados", texto: "Terminados", n: l.conteos.cerrados },
         ]} />
+        <ChipArchivados activo={archivados} onChange={cambiarVista} />
         <span className="espacio" />
         <Orden valor={l.orden} onChange={l.setOrden} opciones={[{ valor: "recientes", texto: "Más recientes" }, { valor: "costo", texto: "Mayor costo" }, { valor: "tema", texto: "Tema (A-Z)" }]} />
       </div>
       {error && !videos ? <ErrorVista mensaje={error} reintentar={cargar} />
         : !videos ? <Cargando filas={3} />
-        : !videos.length ? (
+        : !videos.length && archivados ? (
+          <Vacio icono="archivar" titulo="No hay videos archivados" texto="Lo que archives sale de la lista principal y queda aquí para restaurarlo.">
+            <Boton onClick={() => cambiarVista(false)}>Ver los videos activos</Boton>
+          </Vacio>
+        ) : !videos.length ? (
           <Vacio icono="produccion" titulo="Aún no hay videos" texto="Empieza uno: Andrés arma el plan con su costo estimado y se detiene hasta que lo apruebes.">
             <Boton variante="primario" icono="mas" onClick={nuevoVideo}>Nuevo video</Boton>
           </Vacio>
         ) : !l.visibles.length ? (
           <Vacio icono="buscar" titulo="Ningún video coincide" texto="Prueba con otra búsqueda o quita el filtro."><Boton onClick={l.limpiar}>Quitar filtros</Boton></Vacio>
         ) : (
-          <ul className="lista">
-            {l.visibles.map((v) => <li key={v.id}><FilaVideo v={v} seleccionada={v.id === seleccion} onClick={() => reemplazar(`produccion/${v.id}`)} /></li>)}
-          </ul>
+          <>
+            <BarraSeleccionDatos clase="videos" n={ids.length} archivados={archivados} ocupado={datos.ocupado} onQuitar={sel.limpiar}
+              onArchivar={async () => tras(await datos.archivar(ids))} onRestaurar={async () => tras(await datos.restaurar(ids))}
+              onBorrar={async () => tras(await datos.borrar(ids))} />
+            <MarcarTodas todas={sel.todas} n={l.visibles.length} onChange={sel.marcarTodas} />
+            <ul className="lista">
+              {l.visibles.map((v) => (
+                <li key={v.id} className="fila-con-casilla">
+                  <CasillaFila marcada={sel.sel.has(v.id)} onChange={() => sel.marcar(v.id)} etiqueta={v.tema} />
+                  <FilaVideo v={v} seleccionada={v.id === seleccion} onClick={() => reemplazar(`produccion/${v.id}`)} />
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       {elegido && <PanelVideo v={elegido} onCerrar={() => reemplazar("produccion")} alCambiar={cargar} />}
     </div>
@@ -133,6 +156,8 @@ export function Produccion() {
 export function PanelVideo({ v, onCerrar, alCambiar }: { v: Video; onCerrar: () => void; alCambiar: () => void }) {
   const { ir, refrescar, version } = useApp();
   const { avisar, confirmar } = useAvisos();
+  const datos = useAccionesDatos("videos", alCambiar);
+  const enCurso = ["en_curso", "esperando_aprobacion", "pausado"].includes(v.estado);
   const [aprob, setAprob] = useState<Solicitud | null>(null);
   const [viendoAprob, setViendoAprob] = useState(false);
   const [ocupado, setOcupado] = useState(false);
@@ -168,12 +193,16 @@ export function PanelVideo({ v, onCerrar, alCambiar }: { v: Video; onCerrar: () 
         {s.esperaDecision && aprob ? <Boton variante="primario" icono="check" onClick={() => setViendoAprob(true)}>Revisar y decidir</Boton>
           : s.esperaDecision ? <Boton variante="primario" onClick={() => ir("bandeja/aprobaciones")}>Ir a Aprobaciones</Boton>
           : s.puedeRetomar ? <Boton variante="primario" icono="play" cargando={ocupado} onClick={retomar}>Retomar</Boton> : null}
-        {!s.cerrado && <Boton variante="peligro" disabled={ocupado} onClick={cancelar}>Cancelar video</Boton>}
-        {s.cerrado && <Boton onClick={onCerrar}>Cerrar</Boton>}
+        {!s.cerrado && !v.archivado && <Boton variante="peligro" disabled={ocupado} onClick={cancelar}>Cancelar video</Boton>}
+        {v.archivado ? <Boton variante="primario" icono="deshacer" cargando={datos.ocupado} onClick={async () => { if (await datos.restaurar([v.id])) onCerrar(); }}>Restaurar</Boton>
+          : !enCurso && <Boton icono="archivar" cargando={datos.ocupado} onClick={async () => { if (await datos.archivar([v.id])) onCerrar(); }}>Archivar</Boton>}
+        {!enCurso && <Boton variante="peligro" icono="papelera" disabled={datos.ocupado} onClick={async () => { if (await datos.borrar([v.id])) onCerrar(); }}>Borrar…</Boton>}
       </>
     }>
       <div><h2>{v.tema}</h2><p className="subtitulo">{v.canal} · creado el {fecha(v.creado)}</p></div>
       <div className={`caja-situacion tono-${s.tono}`}><Icono nombre={s.icono} tamaño={16} /><span>{s.texto}</span></div>
+      {v.archivado && <p className="tenue pequeño">Archivado el {fecha(v.archivado)}. Restáuralo para que vuelva a la lista principal.</p>}
+      {enCurso && <p className="tenue pequeño">Para archivarlo o borrarlo, cancélalo primero.</p>}
       <div className="datos">
         <Dato rotulo="Estado"><Estado tono={tonoDeEstado(v.estado)} activo={v.estado === "en_curso"}>{ESTADOS_VIDEO[v.estado] ?? v.estado}</Estado></Dato>
         <Dato rotulo="Costo hasta ahora"><span className="numero">{usd(v.costo)}</span></Dato>

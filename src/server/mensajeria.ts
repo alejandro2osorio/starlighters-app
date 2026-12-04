@@ -304,6 +304,22 @@ export class Mensajeria {
     return { ok: true };
   }
 
+  /** Gestión de datos: ¿hay turnos de este hilo en cola o corriendo? */
+  hiloOcupado(hilo: number) {
+    return this.turnoActual?.hiloId === hilo || this.cola.some((x) => x.hiloId === hilo);
+  }
+
+  /** Gestión de datos: ¿hay algún turno en cola o corriendo? */
+  ocupada() {
+    return !!this.turnoActual || this.cola.length > 0;
+  }
+
+  /** Gestión de datos: olvida hilos borrados (SQLite puede reutilizar su número en un hilo nuevo). */
+  olvidar(hilos: number[] | "todos") {
+    if (hilos === "todos") { this.cortados.clear(); this.pasos.clear(); return; }
+    for (const h of hilos) { this.cortados.delete(h); this.pasos.delete(h); }
+  }
+
   /** Resuelve cuando la cola queda vacía (lo usan las pruebas). */
   async esperar() {
     while (this.corriendo) await this.corriendo;

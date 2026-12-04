@@ -14,18 +14,25 @@ export interface PedidoConfirmacion {
   lista?: string[];
   boton: string;
   peligro?: boolean;
+  /** Palabra que hay que escribir para habilitar el botón (por ejemplo, BORRAR). */
+  escribir?: string;
+  /** Casilla opcional, desmarcada por defecto (por ejemplo, «borrar también el archivo»). */
+  casilla?: string;
 }
+export interface RespuestaConfirmacion { ok: boolean; casilla: boolean }
 
 interface Contexto {
   avisar: (texto: string, opciones?: { tono?: TonoAviso; deshacer?: () => unknown }) => void;
   confirmar: (p: PedidoConfirmacion) => Promise<boolean>;
+  /** Como confirmar, pero devuelve también si se marcó la casilla. */
+  confirmarDetalle: (p: PedidoConfirmacion) => Promise<RespuestaConfirmacion>;
 }
-const Ctx = createContext<Contexto>({ avisar: () => {}, confirmar: async () => false });
+const Ctx = createContext<Contexto>({ avisar: () => {}, confirmar: async () => false, confirmarDetalle: async () => ({ ok: false, casilla: false }) });
 export const useAvisos = () => useContext(Ctx);
 
 export function ProveedorAvisos({ children }: { children: ReactNode }) {
   const [avisos, setAvisos] = useState<Aviso[]>([]);
-  const [pedido, setPedido] = useState<(PedidoConfirmacion & { resolver: (v: boolean) => void }) | null>(null);
+  const [pedido, setPedido] = useState<(PedidoConfirmacion & { resolver: (v: RespuestaConfirmacion) => void }) | null>(null);
   const sig = useRef(1);
 
   const quitar = useCallback((id: number) => setAvisos((a) => a.filter((x) => x.id !== id)), []);
@@ -34,12 +41,13 @@ export function ProveedorAvisos({ children }: { children: ReactNode }) {
     setAvisos((a) => [...a.slice(-2), { id, texto, tono: o.tono ?? "ok", deshacer: o.deshacer }]);
     setTimeout(() => quitar(id), o.deshacer ? 8000 : o.tono === "error" ? 8000 : 4000);
   }, [quitar]);
-  const confirmar = useCallback<Contexto["confirmar"]>((p) => new Promise((resolver) => setPedido({ ...p, resolver })), []);
+  const confirmarDetalle = useCallback<Contexto["confirmarDetalle"]>((p) => new Promise((resolver) => setPedido({ ...p, resolver })), []);
+  const confirmar = useCallback<Contexto["confirmar"]>(async (p) => (await confirmarDetalle(p)).ok, [confirmarDetalle]);
 
-  const responder = (v: boolean) => { pedido?.resolver(v); setPedido(null); };
+  const responder = (v: RespuestaConfirmacion) => { pedido?.resolver(v); setPedido(null); };
 
   return (
-    <Ctx.Provider value={{ avisar, confirmar }}>
+    <Ctx.Provider value={{ avisar, confirmar, confirmarDetalle }}>
       {children}
       {pedido && <Dialogo pedido={pedido} responder={responder} />}
       <div className="avisos" aria-live="polite">
@@ -61,8 +69,12 @@ export function ProveedorAvisos({ children }: { children: ReactNode }) {
   );
 }
 
-function Dialogo({ pedido, responder }: { pedido: PedidoConfirmacion; responder: (v: boolean) => void }) {
+function Dialogo({ pedido, responder: responderCon }: { pedido: PedidoConfirmacion; responder: (v: RespuestaConfirmacion) => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [escrito, setEscrito] = useState("");
+  const [casilla, setCasilla] = useState(false);
+  const listo = !pedido.escribir || escrito === pedido.escribir;
+  const responder = (ok: boolean) => { if (!ok || listo) responderCon({ ok, casilla: ok && casilla }); };
   useEffect(() => {
     const anterior = document.activeElement as HTMLElement | null;
     ref.current?.querySelector<HTMLElement>("[data-cancelar]")?.focus();
@@ -72,7 +84,7 @@ function Dialogo({ pedido, responder }: { pedido: PedidoConfirmacion; responder:
   const teclas = (e: KeyboardEvent) => {
     if (e.key === "Escape") { e.stopPropagation(); responder(false); }
     if (e.key === "Tab") {
-      const f = [...(ref.current?.querySelectorAll<HTMLElement>("button") ?? [])];
+      const f = [...(ref.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input") ?? [])];
       const i = f.indexOf(document.activeElement as HTMLElement);
       if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1]?.focus(); }
       else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0]?.focus(); }
@@ -84,9 +96,18 @@ function Dialogo({ pedido, responder }: { pedido: PedidoConfirmacion; responder:
         <h2 id="dialogo-titulo">{pedido.titulo}</h2>
         {pedido.texto && <p className="texto-dialogo">{pedido.texto}</p>}
         {!!pedido.lista?.length && <ul className="lista-dialogo">{pedido.lista.map((l, i) => <li key={i}>{l}</li>)}</ul>}
+        {pedido.casilla && (
+          <label className="casilla"><input type="checkbox" checked={casilla} onChange={(e) => setCasilla(e.target.checked)} /> {pedido.casilla}</label>
+        )}
+        {pedido.escribir && (
+          <label className="campo"><span className="rotulo">Escribe {pedido.escribir} para confirmar</span>
+            <input value={escrito} onChange={(e) => setEscrito(e.target.value)} autoComplete="off" spellCheck={false} aria-label={`Escribe ${pedido.escribir} para confirmar`}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); responder(true); } }} />
+          </label>
+        )}
         <div className="acciones">
           <button type="button" className="boton fantasma" data-cancelar="" onClick={() => responder(false)}>Cancelar</button>
-          <button type="button" className={`boton ${pedido.peligro ? "peligro-lleno" : "primario"}`} onClick={() => responder(true)}>{pedido.boton}</button>
+          <button type="button" className={`boton ${pedido.peligro ? "peligro-lleno" : "primario"}`} disabled={!listo} onClick={() => responder(true)}>{pedido.boton}</button>
         </div>
       </div>
     </div>

@@ -134,7 +134,7 @@ export async function chatear(
   if (!a) throw Object.assign(new Error("Agente no encontrado"), { estado: 404 });
   if (!a.activo) throw Object.assign(new Error(`${a.nombre} está desactivado. Actívalo en su ficha.`), { estado: 409 });
 
-  const previos = (db.prepare("SELECT rol, contenido FROM chats WHERE agente_id = ? ORDER BY id DESC LIMIT ?")
+  const previos = (db.prepare("SELECT rol, contenido FROM chats WHERE agente_id = ? AND eliminado IS NULL ORDER BY id DESC LIMIT ?")
     .all(agenteId, HISTORIAL) as { rol: string; contenido: string }[]).reverse();
   const mensajes: MensajeLLM[] = [
     ...previos.map((m) => ({ rol: m.rol === "dueño" ? "usuario" as const : "asistente" as const, texto: m.contenido })),

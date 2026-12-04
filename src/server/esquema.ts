@@ -188,4 +188,23 @@ export const COLUMNAS_1B: [tabla: string, columna: string, definicion: string][]
   ["gastos", "tarea_id", "INTEGER REFERENCES tareas(id)"],
   // 1E: archivo creado al pulsar Descargar (dentro de la carpeta de salidas).
   ["salidas", "ruta_descarga", "TEXT"],
+  // Gestión de datos: «archivado» oculta (se deshace); «eliminado» marca lo borrado que aún
+  // referencian gastos o aprobaciones (su contenido se vacía, pero la fila queda para no romper ese historial).
+  ["videos", "archivado", "TEXT"],
+  ["videos", "eliminado", "TEXT"],
+  ["tareas", "archivado", "TEXT"],
+  ["tareas", "eliminado", "TEXT"],
+  ["salidas", "archivado", "TEXT"],
+  ["salidas", "eliminado", "TEXT"],
+  ["chats", "eliminado", "TEXT"],
 ];
+
+/**
+ * Gestión de datos: registro simple de lo que se borra (qué, cuándo, cuántos).
+ * No es una de las 13 tablas de la especificación: es un anexo que solo crece.
+ */
+export const REGISTRO_BORRADOS = `
+CREATE TABLE IF NOT EXISTS borrados (
+  id INTEGER PRIMARY KEY, fecha TEXT NOT NULL DEFAULT (datetime('now')),
+  que TEXT NOT NULL, cantidad INTEGER NOT NULL DEFAULT 0, detalle TEXT
+);`;

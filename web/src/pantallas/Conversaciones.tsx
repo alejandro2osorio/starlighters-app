@@ -6,30 +6,39 @@ import {
 } from "../ui/componentes";
 import { Icono } from "../ui/iconos";
 import { useLista } from "../ui/useLista";
+import { useAvisos } from "../ui/avisos";
+import { BarraSeleccionDatos, CasillaFila, ChipArchivados, MarcarTodas, useAccionesDatos, useSeleccion } from "../ui/datos";
 
-interface Hilo { id: number; titulo: string; estado: string; creado: string; actualizado?: string; agente: string; mensajes: number; costo: number; agentes: string | null }
+interface Hilo {
+  id: number; titulo: string; estado: string; creado: string; actualizado?: string; agente: string; mensajes: number; costo: number; agentes: string | null;
+  video_id: number | null; video_tema?: string | null; archivado: string | null;
+}
 interface Tarea { id: number; titulo: string; estado: string; intentos: number; costo: number; agente: string; ordenante: string | null }
 interface Mensaje {
   id: number; de: string; para: string; tipo: TipoMensaje; contenido: string; fecha: string; costo: number;
   aviso: string | null; tarea_id: number; salida_titulo: string | null; salida_contenido: string | null;
 }
-interface Detalle { hilo: Hilo; tareas: Tarea[]; mensajes: Mensaje[] }
+interface Detalle { hilo: Pick<Hilo, "id" | "titulo" | "estado" | "creado" | "video_id" | "archivado">; tareas: Tarea[]; mensajes: Mensaje[] }
 
 /** El servidor llama «dueño» al usuario: aquí se muestra «Tú». */
 const quien = (n: string) => (n === "dueño" ? "Tú" : n);
 const nombresDe = (h: Hilo) => (h.agentes ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
-/** Registro de los hilos entre agentes, solo lectura. Lista a la izquierda, hilo abierto a la derecha. */
+const ACTIVOS = ["pendiente", "en_curso", "devuelta", "esperando_aprobacion"];
+
+/** Registro de los hilos entre agentes. Lista a la izquierda, hilo abierto a la derecha. Se pueden archivar y borrar. */
 export function Conversaciones() {
   const { version, ruta, reemplazar, abrirChat, agentes: equipo } = useApp();
   const [hilos, setHilos] = useState<Hilo[] | null>(null);
   const [error, setError] = useState("");
   const [agente, setAgente] = useState("");
+  const [archivados, setArchivados] = useState(false);
   const elegido = ruta.partes[0] ? Number(ruta.partes[0]) : null;
 
   const cargar = useCallback(() => {
-    api<Hilo[]>("/hilos").then((h) => { setHilos(h); setError(""); }).catch((e) => setError(e.message));
-  }, []);
+    api<Hilo[]>(`/hilos${archivados ? "?archivados=1" : ""}`).then((h) => { setHilos(h); setError(""); }).catch((e) => setError(e.message));
+  }, [archivados]);
+  const cambiarVista = (v: boolean) => { setHilos(null); setArchivados(v); reemplazar("conversaciones"); };
   useEffect(() => { cargar(); }, [cargar, version]);
 
   const nombres = useMemo(() => [...new Set((hilos ?? []).flatMap(nombresDe))].sort((a, b) => a.localeCompare(b, "es")), [hilos]);
@@ -47,9 +56,15 @@ export function Conversaciones() {
   });
 
   const director = equipo.find((a) => a.activo && /andr[eé]s/i.test(a.nombre));
+  // Los hilos de un video se archivan o borran con su video, desde Producción.
+  const sueltos = useMemo(() => l.visibles.filter((h) => h.video_id === null), [l.visibles]);
+  const sel = useSeleccion(sueltos, archivados);
+  const datos = useAccionesDatos("hilos", cargar);
+  const ids = sel.elegidos.map((h) => h.id);
+  const tras = (ok: boolean) => { if (ok) { sel.limpiar(); if (elegido && ids.includes(elegido)) reemplazar("conversaciones"); } };
   return (
     <div className="pantalla ancha">
-      <Encabezado titulo="Conversaciones" descripcion="Cómo se reparte el trabajo entre los agentes. Solo lectura.">
+      <Encabezado titulo="Conversaciones" descripcion="Cómo se reparte el trabajo entre los agentes.">
         <Boton variante="primario" icono="ordenar" onClick={() => abrirChat(director?.id)}>Dar una orden</Boton>
       </Encabezado>
       <div className="dos-paneles">
@@ -65,14 +80,23 @@ export function Conversaciones() {
             <Chips etiqueta="Estado del hilo" valor={l.filtro} onChange={l.setFiltro} opciones={[
               { valor: "todos", texto: "Todos" }, { valor: "abiertos", texto: "En marcha" }, { valor: "esperan", texto: "Esperan" }, { valor: "cerrados", texto: "Cerrados" },
             ]} />
+            <ChipArchivados activo={archivados} onChange={cambiarVista} />
           </div>
+          <BarraSeleccionDatos clase="hilos" n={ids.length} archivados={archivados} ocupado={datos.ocupado} onQuitar={sel.limpiar}
+            onArchivar={async () => tras(await datos.archivar(ids))} onRestaurar={async () => tras(await datos.restaurar(ids))}
+            onBorrar={async () => tras(await datos.borrar(ids))} />
           {error && !hilos ? <ErrorVista mensaje={error} reintentar={cargar} />
             : !hilos ? <Cargando filas={4} />
+            : !hilos.length && archivados ? <Vacio icono="archivar" titulo="No hay conversaciones archivadas" texto="Lo que archives queda aquí para restaurarlo."><Boton onClick={() => cambiarVista(false)}>Ver las activas</Boton></Vacio>
             : !hilos.length ? <Vacio icono="conversaciones" titulo="Aún no hay hilos" texto="Cada orden que das a Andrés desde el chat abre un hilo aquí." />
             : !l.visibles.length ? <Vacio icono="buscar" titulo="Ningún hilo coincide"><Boton onClick={() => { l.limpiar(); setAgente(""); }}>Quitar filtros</Boton></Vacio> : (
+              <>
+              <MarcarTodas todas={sel.todas} n={sueltos.length} onChange={sel.marcarTodas} />
               <ul className="lista">
                 {l.visibles.map((h) => (
-                  <li key={h.id}>
+                  <li key={h.id} className="fila-con-casilla">
+                    <CasillaFila marcada={sel.sel.has(h.id)} onChange={() => sel.marcar(h.id)} etiqueta={h.titulo}
+                      deshabilitada={h.video_id !== null} motivo={`Es una etapa del video «${h.video_tema ?? ""}»: se archiva o borra con su video en Producción.`} />
                     <button type="button" className={`fila-hilo ${h.id === elegido ? "seleccionada" : ""}`} aria-current={h.id === elegido || undefined}
                       onClick={() => reemplazar(`conversaciones/${h.id}`)}>
                       <span className="titulo">{h.titulo}</span>
@@ -81,10 +105,11 @@ export function Conversaciones() {
                   </li>
                 ))}
               </ul>
+              </>
             )}
         </div>
         <div className="columna-hilo">
-          {elegido ? <HiloAbierto id={elegido} agenteInicial={agente} />
+          {elegido ? <HiloAbierto id={elegido} agenteInicial={agente} alCambiar={cargar} alSalir={() => reemplazar("conversaciones")} />
             : <Vacio icono="conversaciones" titulo="Elige un hilo" texto="Verás quién hizo qué, en qué orden y cuánto costó." />}
         </div>
       </div>
@@ -92,8 +117,11 @@ export function Conversaciones() {
   );
 }
 
-function HiloAbierto({ id, agenteInicial }: { id: number; agenteInicial: string }) {
-  const { version } = useApp();
+function HiloAbierto({ id, agenteInicial, alCambiar, alSalir }: { id: number; agenteInicial: string; alCambiar: () => void; alSalir: () => void }) {
+  const { version, ir, refrescar } = useApp();
+  const { avisar, confirmar } = useAvisos();
+  const datos = useAccionesDatos("hilos", alCambiar);
+  const [cancelando, setCancelando] = useState(false);
   const [d, setD] = useState<Detalle | null>(null);
   const [error, setError] = useState("");
   const [agente, setAgente] = useState(agenteInicial);
@@ -112,12 +140,40 @@ function HiloAbierto({ id, agenteInicial }: { id: number; agenteInicial: string 
   const nombres = [...new Set(d.mensajes.flatMap((m) => [m.de, m.para]))].sort((a, b) => a.localeCompare(b, "es"));
   const visibles = d.mensajes.filter((m) => (!agente || m.de === agente || m.para === agente) && (!tipo || m.tipo === tipo));
   const tareaDe = (tid: number) => d.tareas.find((t) => t.id === tid);
+  const activo = ACTIVOS.includes(d.hilo.estado);
+  const deVideo = d.hilo.video_id !== null;
+  const cancelar = async () => {
+    if (!(await confirmar({ titulo: "¿Cancelar este hilo?", texto: "Los agentes dejan de trabajar en él y sus aprobaciones pendientes se cancelan. Lo generado se conserva.", boton: "Cancelar hilo", peligro: true }))) return;
+    setCancelando(true);
+    try { await api(`/hilos/${id}/cancelar`, { body: {} }); avisar("Hilo cancelado"); } catch (e) { avisar((e as Error).message, { tono: "error" }); }
+    setCancelando(false); cargar(); alCambiar(); refrescar();
+  };
 
   return (
     <div className="hilo-abierto">
       <div>
         <h2>{d.hilo.titulo}</h2>
-        <p className="subtitulo"><Estado tono={tonoDeEstado(d.hilo.estado)}>{ESTADOS_TAREA[d.hilo.estado] ?? d.hilo.estado}</Estado> · empezó el {fecha(d.hilo.creado)}</p>
+        <p className="subtitulo"><Estado tono={tonoDeEstado(d.hilo.estado)}>{ESTADOS_TAREA[d.hilo.estado] ?? d.hilo.estado}</Estado> · empezó el {fecha(d.hilo.creado)}{d.hilo.archivado ? ` · archivado el ${fecha(d.hilo.archivado)}` : ""}</p>
+        <div className="fila-acciones">
+          {deVideo ? (
+            <>
+              <span className="tenue pequeño">Es una etapa de un video: se archiva o borra con su video.</span>
+              <Boton variante="fantasma" pequeño onClick={() => ir(`produccion/${d.hilo.video_id}`)}>Ir al video</Boton>
+            </>
+          ) : activo ? (
+            <>
+              <span className="tenue pequeño">Sigue en marcha: para archivarlo o borrarlo, cancélalo primero.</span>
+              <Boton variante="peligro" pequeño cargando={cancelando} onClick={cancelar}>Cancelar hilo</Boton>
+            </>
+          ) : (
+            <>
+              {d.hilo.archivado
+                ? <Boton variante="primario" pequeño icono="deshacer" cargando={datos.ocupado} onClick={async () => { if (await datos.restaurar([id])) alSalir(); }}>Restaurar</Boton>
+                : <Boton pequeño icono="archivar" cargando={datos.ocupado} onClick={async () => { if (await datos.archivar([id])) alSalir(); }}>Archivar</Boton>}
+              <Boton variante="peligro" pequeño icono="papelera" disabled={datos.ocupado} onClick={async () => { if (await datos.borrar([id])) alSalir(); }}>Borrar…</Boton>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="apilado">
